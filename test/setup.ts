@@ -2,6 +2,7 @@
 process.env["MCP_CANONICAL_URI"] = "https://mcp.nexus.test/mcp";
 process.env["KEYCLOAK_ISSUER"] = "https://auth.nexus.test/realms/nexus";
 process.env["MCP_ALLOWED_ORIGINS"] = "https://claude.ai";
+process.env["MCP_API_BASE_URL"] = "https://nexus.test";
 // MessagingModule validates this at boot. Port 1 refuses at once, so the
 // background connection fails fast instead of reaching a real broker.
 process.env["AMQP_URL"] = "amqp://mcp:test@127.0.0.1:1/nexus";
