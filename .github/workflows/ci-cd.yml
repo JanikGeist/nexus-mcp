@@ -67,7 +67,8 @@ jobs:
             docker image prune -f
             echo "Verifying service health..."
             for i in $(seq 1 12); do
-              if docker exec nexus-mcp wget -qO/dev/null http://localhost:3000/health 2>/dev/null; then
+              if docker exec nexus-mcp wget -qO/dev/null http://localhost:3000/health 2>/dev/null \
+                && docker exec mcp-gate wget -qO/dev/null http://localhost:3000/health 2>/dev/null; then
                 echo "Healthy (attempt $i)"; break
               fi
               echo "Attempt $i/12 — retrying in 5s..."; sleep 5

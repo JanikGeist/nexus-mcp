@@ -7,7 +7,12 @@ import {
 } from "@nestjs/common";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig, SpecSource } from "../config/mcp-config";
-import { buildApiTools, type ApiTool } from "./openapi-tools";
+import {
+  buildApiOperations,
+  toolsOf,
+  type ApiOperation,
+  type ApiTool,
+} from "./openapi-tools";
 
 /** Upper bound for a service's OpenAPI document. */
 const MAX_SPEC_BYTES = 2 * 1024 * 1024;
@@ -20,7 +25,7 @@ const MAX_SPEC_BYTES = 2 * 1024 * 1024;
 @Injectable()
 export class ToolRegistry implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ToolRegistry.name);
-  private readonly bySource = new Map<string, ApiTool[]>();
+  private readonly bySource = new Map<string, ApiOperation[]>();
   private timer: NodeJS.Timeout | undefined;
   /** Replaceable in tests. */
   fetchFn: typeof fetch = (input, init) => fetch(input, init);
@@ -41,8 +46,19 @@ export class ToolRegistry implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
+  /** The operations offered as MCP tools (GET only so far). */
   tools(): ApiTool[] {
+    return toolsOf(this.operations(), []);
+  }
+
+  /** Every opted-in operation of every loaded source; what the mcp-gate allows. */
+  operations(): ApiOperation[] {
     return [...this.bySource.values()].flat();
+  }
+
+  /** Whether a source has been loaded at least once (the gate fails closed until then). */
+  loaded(source: string): boolean {
+    return this.bySource.has(source);
   }
 
   async refresh(): Promise<void> {
@@ -62,7 +78,7 @@ export class ToolRegistry implements OnModuleInit, OnModuleDestroy {
       const text = await response.text();
       if (text.length > MAX_SPEC_BYTES) throw new Error("document too large");
       const problems: string[] = [];
-      const tools = buildApiTools(source, JSON.parse(text), problems);
+      const tools = buildApiOperations(source, JSON.parse(text), problems);
       for (const problem of problems) this.logger.warn(problem);
       const before = this.bySource
         .get(source.name)
@@ -71,7 +87,7 @@ export class ToolRegistry implements OnModuleInit, OnModuleDestroy {
       this.bySource.set(source.name, tools);
       if (before !== tools.map((t) => t.name).join(",")) {
         this.logger.log(
-          `${source.name}: ${tools.length} tool(s): ${tools.map((t) => t.name).join(", ") || "none"}`,
+          `${source.name}: ${tools.length} opted-in operation(s): ${tools.map((t) => `${t.name} (${t.method})`).join(", ") || "none"}`,
         );
       }
     } catch (err) {
