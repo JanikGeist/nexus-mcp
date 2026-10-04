@@ -1,0 +1,40 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Consumer-side deduplication for RabbitMQ deliveries (nexus-messaging).
+model ProcessedMessage {
+  messageId   String   @map("message_id") @db.Char(36)
+  consumer    String   @db.VarChar(255)
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([messageId, consumer])
+  @@index([processedAt])
+  @@map("processed_messages")
+}
+
+// One row per (user, AI client) that has called /mcp with a valid token.
+// Written on every authenticated call; the Connected AI page (TKT-75) lists
+// these and adds the pending/blocked states.
+model Connection {
+  id           String   @id @default(uuid()) @db.Char(36)
+  // Keycloak sub of the user the token was issued to.
+  userId       String   @map("user_id") @db.VarChar(64)
+  // The token's azp: for CIMD clients the URL of their metadata document.
+  clientId     String   @map("client_id") @db.VarChar(512)
+  clientName   String?  @map("client_name") @db.VarChar(255)
+  redirectHost String?  @map("redirect_host") @db.VarChar(255)
+  status       String   @default("active") @db.VarChar(16)
+  firstSeen    DateTime @default(now()) @map("first_seen")
+  lastSeen     DateTime @default(now()) @map("last_seen")
+
+  @@unique([userId, clientId(length: 191)])
+  @@index([userId])
+  @@map("connections")
+}
