@@ -28,6 +28,8 @@ describe("mcp-gate rules", () => {
     ["the labels", "GET", "/api/todos/labels", read],
     ["an opted-in write with its scope", "POST", "/api/todos", write],
     ["a PATCH of a todo with its scope", "PATCH", `/api/todos/${ID}`, write],
+    // Sensitive: nexus-mcp only sends it after the user's approval.
+    ["a DELETE of a todo with its scope", "DELETE", `/api/todos/${ID}`, write],
     [
       "completing a todo with its scope",
       "POST",
@@ -43,16 +45,16 @@ describe("mcp-gate rules", () => {
   it.each([
     // not opted in
     [
-      "DELETE on a todo",
+      "DELETE on a todo with the read scope",
       "DELETE",
       `/api/todos/${ID}`,
       read,
-      /not an opted-in operation/,
+      /lacks scope todos:write/,
     ],
     [
-      "DELETE on a todo",
+      "DELETE on labels (not opted in)",
       "DELETE",
-      `/api/todos/${ID}`,
+      "/api/todos/labels",
       write,
       /not an opted-in operation/,
     ],

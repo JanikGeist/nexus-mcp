@@ -4,6 +4,7 @@ import type { OutboxService } from "@janikgeist/nexus-messaging";
 import type { PrismaService } from "../../src/prisma/prisma.service";
 import type { TokenExchanger } from "../../src/auth/token-exchange";
 import type { ToolRegistry } from "../../src/tools/tool-registry";
+import type { ApprovalService } from "../../src/approvals/approval.service";
 import { loadMcpConfig } from "../../src/config/mcp-config";
 import {
   ConnectionsService,
@@ -36,6 +37,7 @@ describe("ConnectionsService", () => {
   let outbox: DeepMockProxy<OutboxService>;
   let exchanger: DeepMockProxy<TokenExchanger>;
   let registry: DeepMockProxy<ToolRegistry>;
+  let approvals: DeepMockProxy<ApprovalService>;
   let service: ConnectionsService;
   const now = new Date("2026-10-05T10:00:00.000Z");
 
@@ -44,6 +46,7 @@ describe("ConnectionsService", () => {
     outbox = mockDeep<OutboxService>();
     exchanger = mockDeep<TokenExchanger>();
     registry = mockDeep<ToolRegistry>();
+    approvals = mockDeep<ApprovalService>();
     // Loaded tools need nexus:read and todos:write.
     registry.operations.mockReturnValue([
       { scope: "nexus:read" },
@@ -59,6 +62,7 @@ describe("ConnectionsService", () => {
       outbox as unknown as OutboxService,
       exchanger as unknown as TokenExchanger,
       registry as unknown as ToolRegistry,
+      approvals as unknown as ApprovalService,
       loadMcpConfig(process.env),
     );
   });
@@ -182,6 +186,7 @@ describe("ConnectionsService", () => {
         include: { scopeOverrides: true },
       });
       expect(exchanger.evict).toHaveBeenCalledWith("sub-1", CLAUDE);
+      expect(approvals.cancelFor).toHaveBeenCalledWith("sub-1", CLAUDE);
     });
 
     it("is a 404 for another user's connection", async () => {
@@ -263,6 +268,7 @@ describe("ConnectionsService", () => {
       update: { blockedSince: now },
     });
     expect(exchanger.evict).toHaveBeenCalledWith("sub-1");
+    expect(approvals.cancelFor).toHaveBeenCalledWith("sub-1");
   });
 
   it("removes everything of a deleted user", async () => {
@@ -270,12 +276,14 @@ describe("ConnectionsService", () => {
     prisma.userState.deleteMany.mockReturnValue({ count: 1 } as never);
     prisma.riskAcknowledgment.deleteMany.mockReturnValue({ count: 1 } as never);
     prisma.activityLog.deleteMany.mockReturnValue({ count: 4 } as never);
+    prisma.approval.deleteMany.mockReturnValue({ count: 1 } as never);
     await expect(service.removeUser("sub-1")).resolves.toBe(2);
     for (const table of [
       prisma.connection,
       prisma.userState,
       prisma.riskAcknowledgment,
       prisma.activityLog,
+      prisma.approval,
     ]) {
       expect(table.deleteMany).toHaveBeenCalledWith({
         where: { userId: "sub-1" },

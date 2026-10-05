@@ -5,7 +5,11 @@ import {
   prismaOutboxStore,
 } from "@janikgeist/nexus-messaging";
 import type { Prisma } from "@prisma/client";
+import { AuthzModule } from "@janikgeist/nexus-authz";
 import { ConfigModule, MCP_CONFIG } from "./config/config.module";
+import { ApprovalService } from "./approvals/approval.service";
+import { ApprovalFlow } from "./approvals/approval-flow";
+import { RealtimePublisher } from "./approvals/realtime.publisher";
 import type { McpConfig } from "./config/mcp-config";
 import { PrismaModule } from "./prisma/prisma.module";
 import { PrismaService } from "./prisma/prisma.service";
@@ -30,6 +34,8 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
   imports: [
     ConfigModule,
     PrismaModule,
+    // Delegation JWTs for nexus-realtime's internal publish (approvals banner).
+    AuthzModule.forRoot({ serviceName: "nexus-mcp" }),
     MessagingModule.forRoot({
       serviceName: "mcp",
       // Notifications about new connections are written with the connection.
@@ -62,6 +68,9 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     AcknowledgmentService,
     AccessService,
     ActivityService,
+    ApprovalService,
+    ApprovalFlow,
+    RealtimePublisher,
     PageRequestGuard,
     UserCleanupConsumer,
   ],

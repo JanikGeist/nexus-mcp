@@ -1,0 +1,152 @@
+import { Injectable } from "@nestjs/common";
+import type { AuthInfo, CallToolResult } from "@modelcontextprotocol/server";
+import type { Approval } from "@prisma/client";
+import type { ActivityOutcome } from "../connections/activity.service";
+import { ApiToolRunner } from "../tools/api-tool-runner";
+import type { ApiTool } from "../tools/openapi-tools";
+import {
+  ApprovalService,
+  TooManyPendingError,
+  fillPreview,
+} from "./approval.service";
+
+/** How long a tool call waits for the user's decision before answering "approval needed". */
+export const DECISION_WAIT_MS = 25_000;
+/** After the client sent the user to the page (URL elicitation), a short last look. */
+export const RETRY_WAIT_MS = 5_000;
+
+export type ApprovalGate =
+  /** Approved and claimed: run with these (stored) arguments. */
+  | { kind: "run"; args: Record<string, unknown> }
+  /** Not (yet) allowed: answer the model with this. */
+  | { kind: "result"; result: CallToolResult; outcome: ActivityOutcome }
+  /** The client can open the approval page itself (URL-mode elicitation). */
+  | { kind: "elicit"; url: string; message: string };
+
+export interface GateOptions {
+  /** The client declared URL-mode elicitation on this request. */
+  urlElicitation: boolean;
+  /** This is the retry after an elicitation (the request carries input responses). */
+  retried: boolean;
+  /** The client's request was cancelled or its connection closed. */
+  signal?: AbortSignal;
+}
+
+/**
+ * What happens when an AI client calls a sensitive tool: the call needs the
+ * user's approval for exactly these arguments. A retry finds the approval of
+ * the same call; an approved one is claimed once and the call runs from the
+ * stored arguments, never from the new request.
+ */
+@Injectable()
+export class ApprovalFlow {
+  constructor(
+    private readonly approvals: ApprovalService,
+    private readonly runner: ApiToolRunner,
+  ) {}
+
+  async gate(
+    userId: string,
+    auth: AuthInfo,
+    tool: ApiTool,
+    args: Record<string, unknown>,
+    options: GateOptions,
+  ): Promise<ApprovalGate> {
+    let approval = await this.approvals.findLive(
+      userId,
+      auth.clientId,
+      tool,
+      args,
+    );
+    if (approval?.status === "APPROVED") return this.claim(approval);
+
+    if (!approval) {
+      try {
+        approval = await this.approvals.create(
+          userId,
+          auth.clientId,
+          tool,
+          args,
+          await this.itemTitle(tool, args, auth),
+        );
+      } catch (err) {
+        if (err instanceof TooManyPendingError) {
+          return refuse(err.message, "APPROVAL_NEEDED");
+        }
+        throw err;
+      }
+    }
+
+    const url = this.approvals.pageUrl(approval.id);
+    if (options.urlElicitation && !options.retried) {
+      return {
+        kind: "elicit",
+        url,
+        message: `Nexus needs your OK before ${tool.name} runs. Review it and approve or deny it on this page.`,
+      };
+    }
+
+    const decided = await this.approvals.waitForDecision(
+      approval.id,
+      options.retried ? RETRY_WAIT_MS : DECISION_WAIT_MS,
+      options.signal,
+    );
+    switch (decided?.status) {
+      case "APPROVED":
+        return this.claim(decided);
+      case "DENIED":
+        return refuse(
+          "The user denied this action. Don't try it again unless they ask you to.",
+          "DENIED",
+        );
+      case "PENDING":
+        return refuse(
+          `Approval needed: the user has to approve this action at ${url} (within 5 minutes). Tell them, then call this tool again with exactly the same arguments.`,
+          "APPROVAL_NEEDED",
+        );
+      default:
+        return refuse(
+          "This approval expired or was cancelled, so nothing was done. Ask the user whether to try again.",
+          "DENIED",
+        );
+    }
+  }
+
+  private async claim(approval: Approval): Promise<ApprovalGate> {
+    const args = await this.approvals.claim(approval.id);
+    if (!args) {
+      return refuse(
+        "This approval was already used or has expired, so nothing more was done. Ask the user whether to try again.",
+        "DENIED",
+      );
+    }
+    return { kind: "run", args };
+  }
+
+  private async itemTitle(
+    tool: ApiTool,
+    args: Record<string, unknown>,
+    auth: AuthInfo,
+  ): Promise<string | undefined> {
+    if (!tool.preview) return undefined;
+    let path: string;
+    try {
+      path = fillPreview(tool.preview.path, args);
+    } catch {
+      return undefined;
+    }
+    const item = await this.runner.readItem(path, auth);
+    const title = item?.[tool.preview.title];
+    return typeof title === "string" || typeof title === "number"
+      ? String(title)
+      : undefined;
+  }
+}
+
+function refuse(message: string, outcome: ActivityOutcome): ApprovalGate {
+  return {
+    kind: "result",
+    outcome,
+    result: { isError: true, content: [{ type: "text", text: message }] },
+  };
+}

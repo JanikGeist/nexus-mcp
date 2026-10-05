@@ -15,6 +15,11 @@ import { ToolRegistry } from "../src/tools/tool-registry";
 import { ApiToolRunner } from "../src/tools/api-tool-runner";
 import { AccessService, type Denial } from "../src/connections/access.service";
 import { ActivityService } from "../src/connections/activity.service";
+import {
+  ApprovalFlow,
+  type ApprovalGate,
+  type GateOptions,
+} from "../src/approvals/approval-flow";
 import { realmKeys } from "./support/tokens";
 import { todosSpec } from "./fixtures/todos-openapi";
 
@@ -28,6 +33,9 @@ describe("API tools (e2e)", () => {
   // What the Connected AI page decided (scope -> refusal) and what it logged.
   const access = { denied: new Map<string, Denial>() };
   const activity: unknown[] = [];
+  // What the approval step answers next, and what it was asked.
+  let nextGate: ApprovalGate = { kind: "run", args: {} };
+  const approvalCalls: Array<{ args: unknown; options: GateOptions }> = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
 
@@ -48,6 +56,19 @@ describe("API tools (e2e)", () => {
           access.denied.get(scope),
         isSwitchedOff: async (_u: string, _c: string, scope: string) =>
           access.denied.get(scope)?.outcome === "SWITCHED_OFF",
+      })
+      .overrideProvider(ApprovalFlow)
+      .useValue({
+        gate: async (
+          _u: string,
+          _a: unknown,
+          _t: unknown,
+          args: Record<string, unknown>,
+          options: GateOptions,
+        ) => {
+          approvalCalls.push({ args, options });
+          return nextGate;
+        },
       })
       .overrideProvider(ActivityService)
       .useValue({ record: async (entry: unknown) => void activity.push(entry) })
@@ -93,6 +114,7 @@ describe("API tools (e2e)", () => {
 
   beforeEach(() => {
     access.denied.clear();
+    approvalCalls.length = 0;
     activity.length = 0;
     apiCalls.length = 0;
     exchangedScopes.length = 0;
@@ -130,6 +152,7 @@ describe("API tools (e2e)", () => {
         "nexus.whoami",
         "todos.complete",
         "todos.create",
+        "todos.delete",
         "todos.get",
         "todos.labels",
         "todos.list",
@@ -373,6 +396,84 @@ describe("API tools (e2e)", () => {
         },
       ]);
       expect(JSON.stringify(activity)).not.toMatch(/2026-10-04|landlord|nope/);
+    });
+  });
+
+  describe("sensitive tools", () => {
+    const remove = { name: "todos.delete", arguments: { id: ID } };
+    const writeScope = "openid nexus:read todos:write";
+
+    it("asks for approval and answers the model while it waits", async () => {
+      nextGate = {
+        kind: "result",
+        outcome: "APPROVAL_NEEDED",
+        result: {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Approval needed at https://nexus.test/ai/approvals/a-1",
+            },
+          ],
+        },
+      };
+      const client = await connect({ pin: "2026-07-28" }, writeScope);
+      try {
+        const result = await client.callTool(remove);
+        expect(result.isError).toBe(true);
+        expect((result.content as Array<{ text: string }>)[0]!.text).toMatch(
+          /Approval needed/,
+        );
+      } finally {
+        await client.close();
+      }
+      expect(apiCalls).toEqual([]);
+      expect(approvalCalls).toEqual([
+        {
+          args: { id: ID },
+          options: expect.objectContaining({
+            urlElicitation: false,
+            retried: false,
+          }),
+        },
+      ]);
+      expect(activity).toEqual([
+        expect.objectContaining({
+          tool: "todos.delete",
+          outcome: "APPROVAL_NEEDED",
+        }),
+      ]);
+    });
+
+    it("runs an approved call with the stored arguments, not the new request's", async () => {
+      const STORED = "0b6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
+      nextGate = { kind: "run", args: { id: STORED } };
+      const client = await connect({ pin: "2026-07-28" }, writeScope);
+      try {
+        const result = await client.callTool(remove);
+        expect(result.isError).toBeFalsy();
+      } finally {
+        await client.close();
+      }
+      expect(apiCalls).toEqual([
+        `DELETE https://nexus.test/api/todos/${STORED} Bearer eyJhb`,
+      ]);
+    });
+
+    it("never reaches the approval step when the page refuses the connection", async () => {
+      access.denied.set("todos:write", {
+        outcome: "BLOCKED",
+        message: "disconnected",
+      });
+      const client = await connect({ pin: "2026-07-28" }, writeScope);
+      try {
+        const result = await client.callTool(remove);
+        expect(result.isError).toBe(true);
+      } finally {
+        await client.close();
+      }
+      expect(approvalCalls).toEqual([]);
+      expect(apiCalls).toEqual([]);
     });
   });
 });

@@ -81,7 +81,25 @@ export function todosSpec(): Record<string, unknown> {
           },
         },
         delete: {
-          parameters: [{ name: "id", in: "path", schema: { type: "string" } }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          "x-mcp": {
+            name: "delete",
+            description: "Deletes a todo.",
+            scope: "todos:write",
+            sensitive: true,
+            preview: {
+              path: "/api/todos/{id}",
+              title: "title",
+              details: ["dueDate"],
+            },
+          },
         },
       },
       "/{id}/complete": {

@@ -16,6 +16,7 @@ import { ToolRegistry } from "../tools/tool-registry";
 import { ApiToolRunner } from "../tools/api-tool-runner";
 import { AccessService } from "../connections/access.service";
 import { ActivityService } from "../connections/activity.service";
+import { ApprovalFlow } from "../approvals/approval-flow";
 
 /** The MCP endpoint's path: the canonical URI is `https://mcp.<domain>/mcp`. */
 export const MCP_PATH = "/mcp";
@@ -39,6 +40,7 @@ export function mountMcp(app: INestApplication): void {
   const runner = app.get(ApiToolRunner);
   const access = app.get(AccessService);
   const activity = app.get(ActivityService);
+  const approvals = app.get(ApprovalFlow);
   // The Connected AI page's decisions, bound to this request's verified caller.
   const hooksFor = (auth: AuthInfo | undefined): ToolHooks => {
     if (!auth) {
@@ -49,6 +51,16 @@ export function mountMcp(app: INestApplication): void {
         }),
         switchedOff: async () => false,
         record: () => undefined,
+        approve: async () => ({
+          kind: "result",
+          outcome: "ERROR",
+          result: {
+            isError: true,
+            content: [
+              { type: "text", text: "The request was not authenticated." },
+            ],
+          },
+        }),
       };
     }
     const { userId } = identityOf(auth);
@@ -64,6 +76,8 @@ export function mountMcp(app: INestApplication): void {
           outcome,
           ...(status !== undefined ? { status } : {}),
         }),
+      approve: (tool, args, options) =>
+        approvals.gate(userId, auth, tool, args, options),
     };
   };
   const handler = createMcpHandler(

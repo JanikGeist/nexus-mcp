@@ -1,0 +1,345 @@
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
+import type { Approval, Prisma } from "@prisma/client";
+import { OutboxService } from "@janikgeist/nexus-messaging";
+import { MCP_CONFIG } from "../config/config.module";
+import type { McpConfig } from "../config/mcp-config";
+import { PrismaService } from "../prisma/prisma.service";
+import { hostOf } from "../connections/client-host";
+import { SEND_NOTIFICATION_COMMAND } from "../connections/notification-command";
+import { ToolRegistry } from "../tools/tool-registry";
+import { assertSafeSegment } from "../tools/api-tool-runner";
+import type { ApiTool, ToolPreview } from "../tools/openapi-tools";
+import { argsHash } from "./canonical";
+import { RealtimePublisher } from "./realtime.publisher";
+
+export const APPROVAL_STATUSES = [
+  "PENDING",
+  "APPROVED",
+  "DENIED",
+  "EXPIRED",
+  "USED",
+  "CANCELLED",
+] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+/** How long the user has to decide, and the agent to retry after an approval. */
+export const APPROVAL_TTL_MS = 5 * 60 * 1000;
+/** More waiting approvals than this per user is refused (no notification floods). */
+export const MAX_PENDING = 5;
+
+export class TooManyPendingError extends Error {
+  constructor() {
+    super(
+      `There are already ${MAX_PENDING} actions waiting for the user's approval. Ask them to decide those first.`,
+    );
+  }
+}
+
+/** An approval as the Connected AI page shows it. */
+export interface ApprovalView {
+  id: string;
+  tool: string;
+  clientId: string;
+  clientHost: string;
+  /** What the AI sent, shown as plain text and labelled as such. */
+  args: Record<string, unknown>;
+  /** What the page reads (with the user's session) to show the real item. */
+  preview: ToolPreview & { url: string };
+  status: ApprovalStatus;
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+}
+
+const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
+
+/**
+ * Sensitive tool calls wait for the user's approval on the Connected AI page.
+ * An approval is bound to the user, the AI client, the tool and the exact
+ * arguments; it is used at most once (atomic APPROVED -> USED) and the call
+ * then runs from the stored arguments. Only the user's browser session can
+ * decide one; the agent can only create it.
+ */
+@Injectable()
+export class ApprovalService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ApprovalService.name);
+  private timer: NodeJS.Timeout | undefined;
+  /** Replaceable in tests. */
+  now: () => Date = () => new Date();
+  sleep: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly outbox: OutboxService,
+    private readonly realtime: RealtimePublisher,
+    private readonly registry: ToolRegistry,
+    @Inject(MCP_CONFIG) private readonly config: McpConfig,
+  ) {}
+
+  onModuleInit(): void {
+    this.timer = setInterval(() => void this.expireOld(), 60_000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** The page where the user decides. */
+  pageUrl(id: string): string {
+    return new URL(`/ai/approvals/${id}`, this.config.apiBaseUrl).href;
+  }
+
+  /** The newest approval of this exact call that is still waiting or usable. */
+  async findLive(
+    userId: string,
+    clientId: string,
+    tool: ApiTool,
+    args: Record<string, unknown>,
+  ): Promise<Approval | null> {
+    return this.prisma.approval.findFirst({
+      where: {
+        userId,
+        clientId,
+        tool: tool.name,
+        argsHash: argsHash(args),
+        status: { in: LIVE },
+        expiresAt: { gt: this.now() },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /**
+   * Creates a PENDING approval, tells the user (notification in the same
+   * transaction, server-written text only: client host, tool name and the
+   * item's real title) and their open web app tabs.
+   */
+  async create(
+    userId: string,
+    clientId: string,
+    tool: ApiTool,
+    args: Record<string, unknown>,
+    itemTitle: string | undefined,
+  ): Promise<Approval> {
+    if (!tool.preview) throw new Error(`${tool.name} has no preview`);
+    const now = this.now();
+    const waiting = await this.prisma.approval.count({
+      where: { userId, status: "PENDING", expiresAt: { gt: now } },
+    });
+    if (waiting >= MAX_PENDING) throw new TooManyPendingError();
+
+    const previewPath = fillPreview(tool.preview.path, args);
+    const approval = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.approval.create({
+        data: {
+          userId,
+          clientId,
+          tool: tool.name,
+          argsHash: argsHash(args),
+          args: args as Prisma.InputJsonValue,
+          previewPath,
+          status: "PENDING",
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
+        },
+      });
+      await this.notify(created, itemTitle, tx);
+      return created;
+    });
+    void this.realtime.approvalChanged(userId, "approval.created", {
+      approvalId: approval.id,
+      status: approval.status,
+    });
+    return approval;
+  }
+
+  /**
+   * Waits (polling) until the user decides or `timeoutMs` passes; a closed
+   * client request aborts the wait. Returns the approval as it is then.
+   */
+  async waitForDecision(
+    id: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<Approval | null> {
+    const deadline = this.now().getTime() + timeoutMs;
+    for (;;) {
+      const row = await this.prisma.approval.findUnique({ where: { id } });
+      if (!row || row.status !== "PENDING") return row;
+      if (signal?.aborted || this.now().getTime() >= deadline) return row;
+      await this.sleep(1_000);
+    }
+  }
+
+  /**
+   * Single use: only one caller can turn APPROVED into USED. Returns the
+   * stored arguments to run with, or `undefined` if it was used, expired or
+   * cancelled in the meantime.
+   */
+  async claim(id: string): Promise<Record<string, unknown> | undefined> {
+    const now = this.now();
+    const { count } = await this.prisma.approval.updateMany({
+      where: { id, status: "APPROVED", expiresAt: { gt: now } },
+      data: { status: "USED", usedAt: now },
+    });
+    if (count !== 1) return undefined;
+    const row = await this.prisma.approval.findUnique({ where: { id } });
+    return (row?.args ?? undefined) as Record<string, unknown> | undefined;
+  }
+
+  /** The user's decision from the page. Someone else's approval is a 404. */
+  async decide(
+    userId: string,
+    id: string,
+    status: "APPROVED" | "DENIED",
+  ): Promise<ApprovalView> {
+    const now = this.now();
+    const existing = await this.prisma.approval.findFirst({
+      where: { id, userId },
+    });
+    if (!existing) throw new NotFoundException("Approval not found");
+    const { count } = await this.prisma.approval.updateMany({
+      where: { id, userId, status: "PENDING", expiresAt: { gt: now } },
+      data:
+        status === "APPROVED"
+          ? {
+              status,
+              decidedAt: now,
+              // From now on the agent has the full time to retry.
+              expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
+            }
+          : { status, decidedAt: now },
+    });
+    if (count !== 1) {
+      throw new ConflictException(
+        "This request was already decided, has expired or was cancelled",
+      );
+    }
+    void this.realtime.approvalChanged(userId, "approval.decided", {
+      approvalId: id,
+      status,
+    });
+    return this.get(userId, id);
+  }
+
+  async list(userId: string): Promise<{ items: ApprovalView[] }> {
+    const rows = await this.prisma.approval.findMany({
+      where: { userId, status: "PENDING", expiresAt: { gt: this.now() } },
+      orderBy: { createdAt: "desc" },
+    });
+    return { items: rows.map((row) => this.toView(row)) };
+  }
+
+  async get(userId: string, id: string): Promise<ApprovalView> {
+    const row = await this.prisma.approval.findFirst({ where: { id, userId } });
+    if (!row) throw new NotFoundException("Approval not found");
+    return this.toView(row);
+  }
+
+  /** A disconnected client's waiting and approved calls never run. */
+  async cancelFor(userId: string, clientId?: string): Promise<void> {
+    const { count } = await this.prisma.approval.updateMany({
+      where: {
+        userId,
+        ...(clientId !== undefined ? { clientId } : {}),
+        status: { in: LIVE },
+      },
+      data: { status: "CANCELLED", decidedAt: this.now() },
+    });
+    if (count > 0) {
+      void this.realtime.approvalChanged(userId, "approval.decided", {
+        approvalId: "*",
+        status: "CANCELLED",
+      });
+    }
+  }
+
+  /** Idempotent; runs every minute. */
+  async expireOld(): Promise<number> {
+    try {
+      const { count } = await this.prisma.approval.updateMany({
+        where: { status: { in: LIVE }, expiresAt: { lte: this.now() } },
+        data: { status: "EXPIRED" },
+      });
+      return count;
+    } catch (err) {
+      this.logger.warn(`approval expiry failed: ${(err as Error).message}`);
+      return 0;
+    }
+  }
+
+  async removeUser(userId: string): Promise<void> {
+    await this.prisma.approval.deleteMany({ where: { userId } });
+  }
+
+  private async notify(
+    approval: Approval,
+    itemTitle: string | undefined,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const url = this.pageUrl(approval.id);
+    const what = itemTitle ? ` on "${itemTitle.slice(0, 120)}"` : "";
+    await this.outbox.enqueueCommand(
+      SEND_NOTIFICATION_COMMAND,
+      {
+        recipientType: "user",
+        recipientUserId: approval.userId,
+        channels: ["browser", "ntfy", "email", "discord"],
+        message: {
+          title: "An AI agent asks for your OK",
+          body: `${hostOf(approval.clientId)} wants to run ${approval.tool}${what}. Approve or deny it within 5 minutes at ${url}`,
+        },
+        contextKey: "mcp-approval",
+        data: { approvalId: approval.id, url },
+        channelOverrides: {
+          browser: { url: new URL(url).pathname },
+          ntfy: { click: url, tags: ["robot"] },
+        },
+      },
+      { tx },
+    );
+  }
+
+  private toView(row: Approval): ApprovalView {
+    const tool = this.registry
+      .operations()
+      .find((operation) => operation.name === row.tool);
+    return {
+      id: row.id,
+      tool: row.tool,
+      clientId: row.clientId,
+      clientHost: hostOf(row.clientId),
+      args: row.args as Record<string, unknown>,
+      preview: {
+        path: tool?.preview?.path ?? "",
+        title: tool?.preview?.title ?? "title",
+        details: tool?.preview?.details ?? [],
+        url: row.previewPath,
+      },
+      status: row.status as ApprovalStatus,
+      createdAt: row.createdAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+      decidedAt: row.decidedAt?.toISOString() ?? null,
+    };
+  }
+}
+
+/** `/api/todos/{id}` + `{ id }` -> `/api/todos/<id>`, each value one safe segment. */
+export function fillPreview(
+  template: string,
+  args: Record<string, unknown>,
+): string {
+  return template.replace(/\{([^}]+)\}/g, (_m, name: string) =>
+    assertSafeSegment(name, args[name]),
+  );
+}

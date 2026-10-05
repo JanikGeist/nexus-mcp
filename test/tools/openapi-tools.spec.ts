@@ -22,6 +22,7 @@ describe("buildApiTools", () => {
       ["todos.create", "POST", "/api/todos", "todos:write"],
       ["todos.get", "GET", "/api/todos/{id}", "nexus:read"],
       ["todos.update", "PATCH", "/api/todos/{id}", "todos:write"],
+      ["todos.delete", "DELETE", "/api/todos/{id}", "todos:write"],
       ["todos.complete", "POST", "/api/todos/{id}/complete", "todos:write"],
       ["todos.labels", "GET", "/api/todos/labels", "nexus:read"],
     ]);
@@ -203,16 +204,16 @@ describe("buildApiTools", () => {
           },
         },
       },
-      /sensitive operations need approvals/,
+      /a sensitive operation needs a valid preview/,
     ],
     [
-      "a DELETE operation",
+      "a DELETE operation that isn't sensitive",
       {
         delete: {
           "x-mcp": { name: "x", description: "d", scope: "todos:write" },
         },
       },
-      /DELETE operations need approvals/,
+      /DELETE is only offered as a sensitive operation/,
     ],
   ])("lists %s as an operation but not as a tool", (_label, item, reason) => {
     const problems: string[] = [];
@@ -220,6 +221,68 @@ describe("buildApiTools", () => {
     expect(buildApiOperations(source, doc, [])).toHaveLength(1);
     expect(buildApiTools(source, doc, problems)).toEqual([]);
     expect(problems.join()).toMatch(reason);
+  });
+
+  describe("sensitive operations", () => {
+    const doc = (preview: unknown) => ({
+      paths: {
+        "/{id}": {
+          delete: {
+            parameters: [
+              {
+                name: "id",
+                in: "path",
+                required: true,
+                schema: { type: "string", format: "uuid" },
+              },
+            ],
+            "x-mcp": {
+              name: "delete",
+              description: "Deletes a todo.",
+              scope: "todos:write",
+              sensitive: true,
+              preview,
+            },
+          },
+        },
+      },
+    });
+
+    it("offers a sensitive DELETE with a valid preview as a tool", () => {
+      const problems: string[] = [];
+      const [tool] = buildApiTools(
+        source,
+        doc({ path: "/api/todos/{id}", title: "title", details: ["dueDate"] }),
+        problems,
+      );
+      expect(problems).toEqual([]);
+      expect(tool).toMatchObject({
+        name: "todos.delete",
+        method: "DELETE",
+        sensitive: true,
+        preview: {
+          path: "/api/todos/{id}",
+          title: "title",
+          details: ["dueDate"],
+        },
+        hints: { destructive: true, idempotent: true },
+      });
+    });
+
+    it.each([
+      ["a path outside /api", { path: "/admin/{id}", title: "title" }],
+      ["a dot segment", { path: "/api/todos/../{id}", title: "title" }],
+      [
+        "a placeholder that isn't a path parameter",
+        { path: "/api/todos/{other}", title: "title" },
+      ],
+      ["an invalid field", { path: "/api/todos/{id}", title: "a.b" }],
+      ["no title", { path: "/api/todos/{id}" }],
+    ])("skips the operation for a preview with %s", (_label, preview) => {
+      const problems: string[] = [];
+      expect(buildApiOperations(source, doc(preview), problems)).toEqual([]);
+      expect(problems.join()).toMatch(/invalid x-mcp preview/);
+    });
   });
 
   it.each([
@@ -454,6 +517,7 @@ describe("buildApiTools", () => {
         ["POST", "/api/todos", "todos:write"],
         ["GET", "/api/todos/{id}", "nexus:read"],
         ["PATCH", "/api/todos/{id}", "todos:write"],
+        ["DELETE", "/api/todos/{id}", "todos:write"],
         ["POST", "/api/todos/{id}/complete", "todos:write"],
         ["GET", "/api/todos/labels", "nexus:read"],
       ]);

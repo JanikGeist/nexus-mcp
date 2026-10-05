@@ -111,7 +111,8 @@ model ActivityLog {
   userId    String   @map("user_id") @db.VarChar(64)
   clientId  String   @map("client_id") @db.VarChar(512)
   tool      String   @db.VarChar(100)
-  // OK | TERMS | PENDING | BLOCKED | SWITCHED_OFF | PERMISSION_MISSING | INVALID_INPUT | API_ERROR | ERROR
+  // OK | TERMS | PENDING | BLOCKED | SWITCHED_OFF | PERMISSION_MISSING |
+  // APPROVAL_NEEDED | DENIED | INVALID_INPUT | API_ERROR | ERROR
   outcome   String   @db.VarChar(32)
   // HTTP status the service answered, when it was called.
   status    Int?
@@ -120,4 +121,32 @@ model ActivityLog {
   @@index([userId, createdAt])
   @@index([createdAt])
   @@map("activity_logs")
+}
+
+// A sensitive tool call waiting for, or carrying, the user's decision
+// (TKT-76). Bound to the user, the AI client, the tool and the exact
+// arguments; the call runs from the stored arguments, once: an atomic
+// APPROVED -> USED update must hit exactly one row before the API is called.
+model Approval {
+  id          String    @id @default(uuid()) @db.Char(36)
+  userId      String    @map("user_id") @db.VarChar(64)
+  clientId    String    @map("client_id") @db.VarChar(512)
+  tool        String    @db.VarChar(100)
+  // sha256 of the canonical JSON of args: finds the approval for a retry.
+  argsHash    String    @map("args_hash") @db.Char(64)
+  args        Json
+  // The public read route of the affected item, filled from args.
+  previewPath String    @map("preview_path") @db.VarChar(512)
+  // PENDING | APPROVED | DENIED | EXPIRED | USED | CANCELLED
+  status      String    @default("PENDING") @db.VarChar(16)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  // PENDING: until the user decides; APPROVED: until the agent retries.
+  expiresAt   DateTime  @map("expires_at")
+  decidedAt   DateTime? @map("decided_at")
+  usedAt      DateTime? @map("used_at")
+
+  @@index([userId, status])
+  @@index([userId, clientId, tool, argsHash])
+  @@index([status, expiresAt])
+  @@map("approvals")
 }
