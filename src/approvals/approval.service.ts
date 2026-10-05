@@ -358,6 +358,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         path: tool?.preview?.path ?? "",
         title: tool?.preview?.title ?? "title",
         details: tool?.preview?.details ?? [],
+        ...(tool?.preview?.list ? { list: tool.preview.list } : {}),
         url: row.previewPath,
         urls: Array.isArray(row.previewPaths)
           ? (row.previewPaths as string[])
