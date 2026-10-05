@@ -194,7 +194,12 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     });
     if (count !== 1) return undefined;
     const row = await this.prisma.approval.findUnique({ where: { id } });
-    return (row?.args ?? undefined) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    void this.realtime.approvalChanged(row.userId, "approval.used", {
+      approvalId: id,
+      status: "USED",
+    });
+    return row.args as Record<string, unknown>;
   }
 
   /** The user's decision from the page. Someone else's approval is a 404. */

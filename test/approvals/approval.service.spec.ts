@@ -152,11 +152,17 @@ describe("ApprovalService", () => {
         where: { id: APPROVAL, status: "APPROVED", expiresAt: { gt: NOW } },
         data: { status: "USED", usedAt: NOW },
       });
+      expect(realtime.approvalChanged).toHaveBeenCalledWith(
+        "sub-1",
+        "approval.used",
+        { approvalId: APPROVAL, status: "USED" },
+      );
     });
 
     it("gives nothing to the second caller", async () => {
       prisma.approval.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(service.claim(APPROVAL)).resolves.toBeUndefined();
+      expect(realtime.approvalChanged).not.toHaveBeenCalled();
     });
   });
 

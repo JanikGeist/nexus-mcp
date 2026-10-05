@@ -25,7 +25,7 @@ export class RealtimePublisher {
 
   async approvalChanged(
     userId: string,
-    type: "approval.created" | "approval.decided",
+    type: "approval.created" | "approval.decided" | "approval.used",
     data: { approvalId: string; status: string },
   ): Promise<void> {
     try {
