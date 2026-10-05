@@ -283,6 +283,82 @@ describe("buildApiTools", () => {
       expect(buildApiOperations(source, doc(preview), problems)).toEqual([]);
       expect(problems.join()).toMatch(/invalid x-mcp preview/);
     });
+
+    describe("a batch tool's list preview", () => {
+      const ids = {
+        type: "array",
+        minItems: 1,
+        maxItems: 20,
+        items: { type: "string", format: "uuid" },
+      };
+      const batch = (property: unknown, path = "/api/todos/{ids}") => ({
+        paths: {
+          "/batch-delete": {
+            post: {
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      required: ["ids"],
+                      properties: { ids: property, other: ids },
+                    },
+                  },
+                },
+              },
+              "x-mcp": {
+                name: "delete_many",
+                description: "Deletes several todos.",
+                scope: "todos:write",
+                sensitive: true,
+                preview: { path, title: "title", details: ["dueDate"] },
+              },
+            },
+          },
+        },
+      });
+
+      it("expands over a bounded array of uuids", () => {
+        const problems: string[] = [];
+        const [tool] = buildApiTools(source, batch(ids), problems);
+        expect(problems).toEqual([]);
+        expect(tool).toMatchObject({
+          name: "todos.delete_many",
+          method: "POST",
+          sensitive: true,
+          bodyParams: ["ids", "other"],
+          preview: {
+            path: "/api/todos/{ids}",
+            title: "title",
+            list: "ids",
+          },
+        });
+      });
+
+      it.each([
+        ["no maxItems", { ...ids, maxItems: undefined }],
+        ["items that aren't uuids", { ...ids, items: { type: "string" } }],
+        ["a scalar", { type: "string", format: "uuid" }],
+      ])("skips it for an array field with %s", (_label, property) => {
+        const problems: string[] = [];
+        expect(buildApiOperations(source, batch(property), problems)).toEqual(
+          [],
+        );
+        expect(problems.join()).toMatch(/invalid x-mcp preview/);
+      });
+
+      it("skips it for two list placeholders", () => {
+        const problems: string[] = [];
+        expect(
+          buildApiOperations(
+            source,
+            batch(ids, "/api/todos/{ids}/{other}"),
+            problems,
+          ),
+        ).toEqual([]);
+        expect(problems.join()).toMatch(/invalid x-mcp preview/);
+      });
+    });
   });
 
   it.each([

@@ -51,8 +51,11 @@ export interface ApprovalView {
   clientHost: string;
   /** What the AI sent, shown as plain text and labelled as such. */
   args: Record<string, unknown>;
-  /** What the page reads (with the user's session) to show the real item. */
-  preview: ToolPreview & { url: string };
+  /**
+   * What the page reads (with the user's session) to show the real item:
+   * `url` for a single item, `urls` with one entry per item (always set).
+   */
+  preview: ToolPreview & { url: string; urls: string[] };
   status: ApprovalStatus;
   createdAt: string;
   expiresAt: string;
@@ -144,14 +147,14 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   /**
    * Creates a PENDING approval, tells the user (notification in the same
    * transaction, server-written text only: client host, tool name and the
-   * item's real title) and their open web app tabs.
+   * items' real titles) and their open web app tabs.
    */
   async create(
     userId: string,
     clientId: string,
     tool: ApiTool,
     args: Record<string, unknown>,
-    itemTitle: string | undefined,
+    itemTitles: string[],
   ): Promise<Approval> {
     if (!tool.preview) throw new Error(`${tool.name} has no preview`);
     const now = this.now();
@@ -160,7 +163,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     });
     if (waiting >= MAX_PENDING) throw new TooManyPendingError();
 
-    const previewPath = fillPreview(tool.preview.path, args);
+    const paths = previewPaths(tool.preview, args);
     const approval = await this.prisma.$transaction(async (tx) => {
       const created = await tx.approval.create({
         data: {
@@ -169,13 +172,16 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
           tool: tool.name,
           argsHash: argsHash(args),
           args: args as Prisma.InputJsonValue,
-          previewPath,
+          previewPath: paths[0] ?? "",
+          ...(paths.length > 1 || tool.preview?.list
+            ? { previewPaths: paths }
+            : {}),
           status: "PENDING",
           createdAt: now,
           expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
         },
       });
-      await this.notify(created, itemTitle, tx);
+      await this.notify(created, itemTitles, paths.length, tx);
       return created;
     });
     void this.realtime.approvalChanged(userId, "approval.created", {
@@ -311,11 +317,12 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
 
   private async notify(
     approval: Approval,
-    itemTitle: string | undefined,
+    itemTitles: string[],
+    itemCount: number,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const url = this.pageUrl(approval.id);
-    const what = itemTitle ? ` on "${itemTitle.slice(0, 120)}"` : "";
+    const what = describeItems(itemTitles, itemCount);
     await this.outbox.enqueueCommand(
       SEND_NOTIFICATION_COMMAND,
       {
@@ -352,6 +359,9 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         title: tool?.preview?.title ?? "title",
         details: tool?.preview?.details ?? [],
         url: row.previewPath,
+        urls: Array.isArray(row.previewPaths)
+          ? (row.previewPaths as string[])
+          : [row.previewPath],
       },
       status: row.status as ApprovalStatus,
       createdAt: row.createdAt.toISOString(),
@@ -359,6 +369,32 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       decidedAt: row.decidedAt?.toISOString() ?? null,
     };
   }
+}
+
+/** The read route of every item a call affects: one, or one per element of a list preview. */
+export function previewPaths(
+  preview: ToolPreview,
+  args: Record<string, unknown>,
+): string[] {
+  if (!preview.list) return [fillPreview(preview.path, args)];
+  const ids = args[preview.list];
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new Error(`${preview.list} is not a list of ids`);
+  }
+  return ids.map((id: unknown) =>
+    fillPreview(preview.path, { ...args, [preview.list as string]: id }),
+  );
+}
+
+/** ` on "A"`, or ` on 5 items: "A", "B", "C" and 2 more` (titles shortened). */
+export function describeItems(titles: string[], count: number): string {
+  const quoted = titles.slice(0, 3).map((t) => `"${t.slice(0, 60)}"`);
+  if (count <= 1) {
+    return titles[0] ? ` on "${titles[0].slice(0, 120)}"` : "";
+  }
+  const more = count - quoted.length;
+  if (quoted.length === 0) return ` on ${count} items`;
+  return ` on ${count} items: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /** `/api/todos/{id}` + `{ id }` -> `/api/todos/<id>`, each value one safe segment. */

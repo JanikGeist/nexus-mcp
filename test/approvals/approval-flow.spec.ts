@@ -83,7 +83,7 @@ describe("ApprovalFlow", () => {
       CLAUDE,
       tool,
       { id: TODO },
-      "Buy milk",
+      ["Buy milk"],
     );
     expect(gate).toEqual({
       kind: "elicit",
@@ -195,6 +195,60 @@ describe("ApprovalFlow", () => {
     expect(gate).toMatchObject({ kind: "elicit" });
     expect(approvals.findLatest).not.toHaveBeenCalled();
     expect(approvals.create).toHaveBeenCalled();
+  });
+
+  describe("a batch", () => {
+    const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const batch = {
+      name: "todos.delete_many",
+      sensitive: true,
+      preview: {
+        path: "/api/todos/{ids}",
+        title: "title",
+        details: [],
+        list: "ids",
+      },
+    } as unknown as ApiTool;
+
+    it("reads every item and asks once with all their titles", async () => {
+      approvals.findLive.mockResolvedValue(null);
+      runner.readItem
+        .mockResolvedValueOnce({ title: "Buy milk" })
+        .mockResolvedValueOnce({ title: "Call mum" });
+      approvals.create.mockResolvedValue(approval("PENDING"));
+      approvals.waitForDecision.mockResolvedValue(approval("PENDING"));
+      await flow.gate("sub-1", auth, batch, { ids: [A, B] }, plain);
+      expect(runner.readItem).toHaveBeenCalledWith(`/api/todos/${A}`, auth);
+      expect(runner.readItem).toHaveBeenCalledWith(`/api/todos/${B}`, auth);
+      expect(approvals.create).toHaveBeenCalledWith(
+        "sub-1",
+        CLAUDE,
+        batch,
+        { ids: [A, B] },
+        ["Buy milk", "Call mum"],
+      );
+    });
+
+    it("asks nothing and names the ids that don't exist", async () => {
+      approvals.findLive.mockResolvedValue(null);
+      runner.readItem
+        .mockResolvedValueOnce({ title: "Buy milk" })
+        .mockResolvedValueOnce(null);
+      const gate = await flow.gate(
+        "sub-1",
+        auth,
+        batch,
+        { ids: [A, B] },
+        plain,
+      );
+      expect(gate).toMatchObject({ kind: "result", outcome: "API_ERROR" });
+      expect(text(gate)).toMatch(
+        new RegExp(`don't exist \\(anymore\\): ${B}\\.`),
+      );
+      expect(text(gate)).not.toContain(A);
+      expect(approvals.create).not.toHaveBeenCalled();
+    });
   });
 
   it("asks nothing when the item is already gone", async () => {

@@ -12,7 +12,9 @@ import {
   ApprovalService,
   MAX_PENDING,
   TooManyPendingError,
+  describeItems,
   fillPreview,
+  previewPaths,
 } from "../../src/approvals/approval.service";
 
 const CLAUDE = "https://claude.ai/oauth/claude-code-client-metadata";
@@ -40,6 +42,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   expiresAt: new Date(NOW.getTime() + APPROVAL_TTL_MS),
   decidedAt: null,
   usedAt: null,
+  previewPaths: null,
   ...over,
 });
 
@@ -73,7 +76,7 @@ describe("ApprovalService", () => {
       prisma.approval.count.mockResolvedValue(0);
       prisma.approval.create.mockResolvedValue(row() as never);
 
-      await service.create("sub-1", CLAUDE, tool, { id: TODO }, "Buy milk");
+      await service.create("sub-1", CLAUDE, tool, { id: TODO }, ["Buy milk"]);
 
       expect(prisma.approval.create).toHaveBeenCalledWith({
         data: {
@@ -112,10 +115,34 @@ describe("ApprovalService", () => {
     it(`refuses a ${MAX_PENDING + 1}th waiting approval`, async () => {
       prisma.approval.count.mockResolvedValue(MAX_PENDING);
       await expect(
-        service.create("sub-1", CLAUDE, tool, { id: TODO }, undefined),
+        service.create("sub-1", CLAUDE, tool, { id: TODO }, []),
       ).rejects.toBeInstanceOf(TooManyPendingError);
       expect(prisma.approval.create).not.toHaveBeenCalled();
       expect(outbox.enqueueCommand).not.toHaveBeenCalled();
+    });
+
+    it("stores one read route per item of a batch and names them in the notification", async () => {
+      const ids = [TODO, APPROVAL, "22222222-3333-4444-8555-666666666666"];
+      const batchTool = {
+        ...tool,
+        name: "todos.delete_many",
+        method: "POST",
+        preview: { ...tool.preview, path: "/api/todos/{ids}", list: "ids" },
+      } as unknown as ApiTool;
+      prisma.approval.count.mockResolvedValue(0);
+      prisma.approval.create.mockResolvedValue(
+        row({ tool: "todos.delete_many" }) as never,
+      );
+
+      await service.create("sub-1", CLAUDE, batchTool, { ids }, ["A", "B"]);
+
+      const data = prisma.approval.create.mock.calls[0]![0].data;
+      expect(data.previewPath).toBe(`/api/todos/${TODO}`);
+      expect(data.previewPaths).toEqual(ids.map((id) => `/api/todos/${id}`));
+      const [, command] = outbox.enqueueCommand.mock.calls[0]!;
+      expect((command as { message: { body: string } }).message.body).toContain(
+        'wants to run todos.delete_many on 3 items: "A", "B" and 1 more.',
+      );
     });
 
     it("never builds a preview path that leaves its segment", () => {
@@ -138,6 +165,44 @@ describe("ApprovalService", () => {
         expiresAt: { gt: NOW },
       },
       orderBy: { createdAt: "desc" },
+    });
+  });
+
+  it.each([
+    [["A"], 1, ' on "A"'],
+    [[], 1, ""],
+    [["A", "B", "C", "D"], 5, ' on 5 items: "A", "B", "C" and 2 more'],
+    [["A", "B"], 2, ' on 2 items: "A", "B"'],
+    [[], 4, " on 4 items"],
+  ])("describes %j of %d items as %j", (titles, count, text) => {
+    expect(describeItems(titles, count)).toBe(text);
+  });
+
+  it("refuses a list preview without a list of ids", () => {
+    expect(() =>
+      previewPaths(
+        { path: "/api/todos/{ids}", title: "title", details: [], list: "ids" },
+        { ids: [] },
+      ),
+    ).toThrow(/not a list of ids/);
+    expect(() =>
+      previewPaths(
+        { path: "/api/todos/{ids}", title: "title", details: [], list: "ids" },
+        { ids: ["../admin"] },
+      ),
+    ).toThrow(/not a valid value/);
+  });
+
+  it("shows a batch's read routes, and a single item's as a list of one", async () => {
+    prisma.approval.findFirst.mockResolvedValueOnce(
+      row({ previewPaths: ["/api/todos/a", "/api/todos/b"] }) as never,
+    );
+    await expect(service.get("sub-1", APPROVAL)).resolves.toMatchObject({
+      preview: { urls: ["/api/todos/a", "/api/todos/b"] },
+    });
+    prisma.approval.findFirst.mockResolvedValueOnce(row() as never);
+    await expect(service.get("sub-1", APPROVAL)).resolves.toMatchObject({
+      preview: { urls: [`/api/todos/${TODO}`] },
     });
   });
 
