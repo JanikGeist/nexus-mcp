@@ -35,6 +35,13 @@ export class ConnectionListDoc {
   items!: ConnectionViewDoc[];
 }
 
+export class SetupDoc {
+  /** What users paste into their AI client: the MCP endpoint. */
+  connectorUrl!: string;
+  /** Keycloak's account console, where consent and offline sessions can be removed. */
+  accountConsoleUrl!: string;
+}
+
 export class BlockAllResultDoc {
   blocked!: number;
 }

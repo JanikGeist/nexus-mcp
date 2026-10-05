@@ -72,6 +72,14 @@ describe("Connected AI page API (e2e)", () => {
     );
   });
 
+  it("tells the page the connector URL and the account console", async () => {
+    const res = await http().get("/setup").set(IDENTITY).expect(200);
+    expect(res.body).toEqual({
+      connectorUrl: "https://mcp.nexus.test/mcp",
+      accountConsoleUrl: "https://auth.nexus.test/realms/nexus/account",
+    });
+  });
+
   it("requires the forwarded identity", async () => {
     await http().get("/connections").expect(401);
   });

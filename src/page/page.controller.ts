@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -24,12 +25,15 @@ import {
 } from "@janikgeist/nexus-authz";
 import { ConnectionsService } from "../connections/connections.service";
 import { AcknowledgmentService } from "../connections/acknowledgment.service";
+import { MCP_CONFIG } from "../config/config.module";
+import type { McpConfig } from "../config/mcp-config";
 import { PageRequestGuard } from "./page-request.guard";
 import {
   AcceptNoticeDto,
   AcknowledgmentDoc,
   BlockAllResultDoc,
   ConnectionListDoc,
+  SetupDoc,
   ConnectionViewDoc,
   UpdateConnectionDto,
 } from "./page.dto";
@@ -46,7 +50,21 @@ export class PageController {
   constructor(
     private readonly connections: ConnectionsService,
     private readonly acknowledgments: AcknowledgmentService,
+    @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
+
+  @Get("setup")
+  @ApiOperation({
+    summary:
+      "What the page shows for connecting: the connector URL and Keycloak's account console",
+  })
+  @ApiOkResponse({ type: SetupDoc })
+  setup() {
+    return {
+      connectorUrl: this.config.canonicalUri.href,
+      accountConsoleUrl: `${this.config.issuer}/account`,
+    };
+  }
 
   @Get("connections")
   @ApiOperation({ summary: "The caller's AI connections, newest first" })
