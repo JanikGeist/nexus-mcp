@@ -147,6 +147,25 @@ describe("ApprovalFlow", () => {
     expect(approvals.claim).not.toHaveBeenCalled();
   });
 
+  it("tells the retry after a denial that it was denied, without asking again", async () => {
+    approvals.findLive.mockResolvedValue(null);
+    approvals.takeOutcome.mockResolvedValue(approval("DENIED"));
+    const gate = await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
+    expect(gate).toMatchObject({ kind: "result", outcome: "DENIED" });
+    expect(text(gate)).toMatch(/denied this action/);
+    expect(approvals.takeOutcome).toHaveBeenCalledWith("sub-1", CLAUDE, tool, {
+      id: TODO,
+    });
+    expect(approvals.create).not.toHaveBeenCalled();
+  });
+
+  it("marks a refusal it answered during the wait as told", async () => {
+    approvals.findLive.mockResolvedValue(approval("PENDING"));
+    approvals.waitForDecision.mockResolvedValue(approval("DENIED"));
+    await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
+    expect(approvals.markReported).toHaveBeenCalledWith("a-1");
+  });
+
   it("asks nothing when the item is already gone", async () => {
     approvals.findLive.mockResolvedValue(null);
     runner.readItem.mockResolvedValue(null);

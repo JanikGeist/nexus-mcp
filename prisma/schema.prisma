@@ -144,6 +144,8 @@ model Approval {
   expiresAt   DateTime  @map("expires_at")
   decidedAt   DateTime? @map("decided_at")
   usedAt      DateTime? @map("used_at")
+  // When the agent was told a DENIED / EXPIRED / CANCELLED outcome (once).
+  reportedAt  DateTime? @map("reported_at")
 
   @@index([userId, status])
   @@index([userId, clientId, tool, argsHash])

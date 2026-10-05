@@ -61,6 +61,15 @@ export class ApprovalFlow {
     if (approval?.status === "APPROVED") return this.claim(approval);
 
     if (!approval) {
+      // The retry after a denial (or expiry) hears that, once.
+      const refused = await this.approvals.takeOutcome(
+        userId,
+        auth.clientId,
+        tool,
+        args,
+      );
+      if (refused) return refusal(refused.status);
+
       const item = await this.readItem(tool, args, auth);
       // Nothing to ask the user about (e.g. a retry after it was deleted).
       if (item === null) {
@@ -102,25 +111,17 @@ export class ApprovalFlow {
       options.retried ? RETRY_WAIT_MS : DECISION_WAIT_MS,
       options.signal,
     );
-    switch (decided?.status) {
-      case "APPROVED":
-        return this.claim(decided);
-      case "DENIED":
-        return refuse(
-          "The user denied this action. Don't try it again unless they ask you to.",
-          "DENIED",
-        );
-      case "PENDING":
-        return refuse(
-          `Approval needed: the user has to approve this action at ${url} (within 5 minutes). Tell them, then call this tool again with exactly the same arguments.`,
-          "APPROVAL_NEEDED",
-        );
-      default:
-        return refuse(
-          "This approval expired or was cancelled, so nothing was done. Ask the user whether to try again.",
-          "DENIED",
-        );
+    if (!decided) return refusal("CANCELLED");
+    if (decided.status === "APPROVED") return this.claim(decided);
+    if (decided.status === "PENDING") {
+      return refuse(
+        `Approval needed: the user has to approve this action at ${url} (within 5 minutes). Tell them, then call this tool again with exactly the same arguments.`,
+        "APPROVAL_NEEDED",
+      );
     }
+    // Told now, so the next identical call asks the user again.
+    await this.approvals.markReported(decided.id);
+    return refusal(decided.status);
   }
 
   private async claim(approval: Approval): Promise<ApprovalGate> {
@@ -149,6 +150,19 @@ export class ApprovalFlow {
     }
     return this.runner.readItem(path, auth);
   }
+}
+
+/** The answer for a DENIED, EXPIRED or CANCELLED approval. */
+function refusal(status: string): ApprovalGate {
+  return status === "DENIED"
+    ? refuse(
+        "The user denied this action, so nothing was done. Don't try it again unless they ask you to.",
+        "DENIED",
+      )
+    : refuse(
+        "This approval expired or was cancelled, so nothing was done. Ask the user whether to try again.",
+        "DENIED",
+      );
 }
 
 function refuse(message: string, outcome: ActivityOutcome): ApprovalGate {
