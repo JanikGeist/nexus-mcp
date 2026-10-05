@@ -30,6 +30,14 @@ export function todosSpec(): Record<string, unknown> {
           "x-mcp": { name: "list", description: "Lists the user's todos." },
         },
         post: {
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/CreateTodoDto" },
+              },
+            },
+          },
           "x-mcp": {
             name: "create",
             description: "Creates a todo.",
@@ -49,14 +57,84 @@ export function todosSpec(): Record<string, unknown> {
           ],
           "x-mcp": { name: "get", description: "One todo." },
         },
+        patch: {
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/UpdateTodoDto" },
+              },
+            },
+          },
+          "x-mcp": {
+            name: "update",
+            description: "Changes a todo.",
+            scope: "todos:write",
+          },
+        },
         delete: {
           parameters: [{ name: "id", in: "path", schema: { type: "string" } }],
+        },
+      },
+      "/{id}/complete": {
+        post: {
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string", format: "uuid" },
+            },
+          ],
+          "x-mcp": {
+            name: "complete",
+            description: "Marks a todo as done.",
+            scope: "todos:write",
+            idempotentHint: true,
+          },
         },
       },
       "/labels": {
         get: { "x-mcp": { name: "labels", description: "Labels." } },
       },
       "/recurring": { get: { parameters: [] } },
+    },
+    components: {
+      schemas: {
+        CreateTodoDto: {
+          type: "object",
+          properties: {
+            title: { type: "string", minLength: 1, maxLength: 255 },
+            dueDate: {
+              type: "string",
+              format: "date",
+              description: "The day (YYYY-MM-DD).",
+            },
+            priority: { type: "integer", minimum: 1, maximum: 4 },
+            labelIds: {
+              type: "array",
+              uniqueItems: true,
+              items: { type: "string", format: "uuid" },
+            },
+          },
+          required: ["title"],
+        },
+        UpdateTodoDto: {
+          type: "object",
+          properties: {
+            title: { type: "string", minLength: 1, maxLength: 255 },
+            dueDate: { type: "string", format: "date", nullable: true },
+          },
+        },
+      },
     },
   };
 }

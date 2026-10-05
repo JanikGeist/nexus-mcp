@@ -1,5 +1,10 @@
-import { McpServer, fromJsonSchema } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  fromJsonSchema,
+  type ScopeChallengeHandler,
+} from "@modelcontextprotocol/server";
 import { identityOf } from "../auth/token-verifier";
+import { READ_SCOPE } from "../config/mcp-config";
 import type { ApiToolRunner } from "../tools/api-tool-runner";
 import type { ApiTool } from "../tools/openapi-tools";
 
@@ -43,18 +48,24 @@ export function buildMcpServer(
 
   if (runner) {
     for (const tool of apiTools) {
+      const readOnly = tool.method === "GET";
+      const needsGrant = tool.scope !== READ_SCOPE;
       server.registerTool(
         tool.name,
         {
-          description: tool.description,
+          description: needsGrant
+            ? `${tool.description} Requires the permission ${tool.scope}; the user is asked to grant it on first use.`
+            : tool.description,
           inputSchema: fromJsonSchema<Record<string, unknown>>(
             tool.inputSchema,
           ),
           annotations: {
-            readOnlyHint: tool.method === "GET",
-            idempotentHint: tool.method === "GET",
+            readOnlyHint: readOnly,
+            ...(readOnly ? {} : { destructiveHint: tool.hints.destructive }),
+            idempotentHint: tool.hints.idempotent,
             openWorldHint: false,
           },
+          ...(needsGrant ? { scopeChallenge: scopeChallenge(tool.scope) } : {}),
         },
         (args, ctx) => runner.run(tool, args, ctx.http?.authInfo),
       );
@@ -62,4 +73,24 @@ export function buildMcpServer(
   }
 
   return server;
+}
+
+/**
+ * Step-up (MCP "Scope Challenge Handling"): a call to a tool whose scope the
+ * token lacks is answered with HTTP 403 `insufficient_scope` before the tool
+ * runs, so the client re-authorizes and the user sees the new permission on
+ * the consent screen. The challenge names the tool's scope plus `nexus:read`,
+ * which every request needs; clients union it with what they already hold.
+ * The check before the token exchange (`exchangeScope`) stays the barrier
+ * for anything that gets past this, e.g. a scope the user switched off.
+ */
+export function scopeChallenge(scope: string): ScopeChallengeHandler {
+  return ({ authInfo }) => {
+    if (authInfo === undefined || authInfo.scopes.includes(scope))
+      return undefined;
+    return {
+      scopes: [scope, READ_SCOPE],
+      errorDescription: `This action needs the permission ${scope}`,
+    };
+  };
 }

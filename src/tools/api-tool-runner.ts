@@ -17,8 +17,9 @@ export const MAX_RESULT_CHARS = 40_000;
 /**
  * Runs an API tool for the verified caller: validates the path parameters
  * again (the SDK has already applied the JSON Schema), builds the URL on the
- * configured public base, exchanges the caller's token and calls the service
- * through Traefik. Every failure becomes an `isError` result for the model.
+ * configured public base and the JSON body from the body fields, exchanges the
+ * caller's token and calls the service through Traefik. Every failure becomes
+ * an `isError` result for the model.
  */
 @Injectable()
 export class ApiToolRunner {
@@ -60,6 +61,7 @@ export class ApiToolRunner {
       throw err;
     }
 
+    const body = buildBody(tool, args);
     let response: Response;
     try {
       response = await this.fetchFn(url, {
@@ -67,7 +69,9 @@ export class ApiToolRunner {
         headers: {
           authorization: `Bearer ${token}`,
           accept: "application/json",
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
+        ...(body !== undefined ? { body } : {}),
         redirect: "manual",
         signal: AbortSignal.timeout(15_000),
       });
@@ -134,6 +138,19 @@ export function buildUrl(
     url.searchParams.set(name, String(value));
   }
   return url;
+}
+
+/** The JSON body from the tool's body fields; `null` is kept (it clears a field on PATCH). */
+export function buildBody(
+  tool: ApiTool,
+  args: Record<string, unknown>,
+): string | undefined {
+  if (tool.method === "GET" || tool.bodyParams.length === 0) return undefined;
+  const body: Record<string, unknown> = {};
+  for (const name of tool.bodyParams) {
+    if (args[name] !== undefined) body[name] = args[name];
+  }
+  return JSON.stringify(body);
 }
 
 function success(toolName: string, data: unknown): CallToolResult {

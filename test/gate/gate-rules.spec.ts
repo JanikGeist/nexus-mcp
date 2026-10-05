@@ -27,6 +27,13 @@ describe("mcp-gate rules", () => {
     ["one todo", "GET", `/api/todos/${ID}`, read],
     ["the labels", "GET", "/api/todos/labels", read],
     ["an opted-in write with its scope", "POST", "/api/todos", write],
+    ["a PATCH of a todo with its scope", "PATCH", `/api/todos/${ID}`, write],
+    [
+      "completing a todo with its scope",
+      "POST",
+      `/api/todos/${ID}/complete`,
+      write,
+    ],
   ])("allows %s", (_label, method, uri, claims) => {
     expect(
       decide(req(method, uri), claims, operations, expected),
@@ -43,8 +50,15 @@ describe("mcp-gate rules", () => {
       /not an opted-in operation/,
     ],
     [
-      "PATCH on a todo",
-      "PATCH",
+      "DELETE on a todo",
+      "DELETE",
+      `/api/todos/${ID}`,
+      write,
+      /not an opted-in operation/,
+    ],
+    [
+      "PUT on a todo (only PATCH is opted in)",
+      "PUT",
       `/api/todos/${ID}`,
       write,
       /not an opted-in operation/,

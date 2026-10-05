@@ -14,7 +14,7 @@ import { buildApiTools } from "../../src/tools/openapi-tools";
 import { todosSpec } from "../fixtures/todos-openapi";
 
 const base = new URL("https://nexus.test");
-const [list, get] = buildApiTools(
+const tools = buildApiTools(
   {
     name: "todos",
     specUrl: new URL("http://x/openapi.json"),
@@ -23,6 +23,9 @@ const [list, get] = buildApiTools(
   todosSpec(),
   [],
 );
+const tool = (name: string) => tools.find((t) => t.name === name);
+const list = tool("todos.list");
+const get = tool("todos.get");
 const ID = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
 const auth: AuthInfo = {
   token: "client-token",
@@ -136,8 +139,59 @@ describe("ApiToolRunner", () => {
       new ScopeNotGrantedError("todos:write"),
     );
     const denied = await runner.run(list!, {}, auth);
-    expect(denied.isError).toBe(true);
+    expect(denied).toEqual({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: "Error: Permission 'todos:write' is missing for this connection",
+        },
+      ],
+    });
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the body fields as JSON with the write scope's token", async () => {
+    fetchFn.mockResolvedValue(
+      new Response(JSON.stringify({ id: ID }), { status: 201 }),
+    );
+    const result = await runner.run(
+      tool("todos.create")!,
+      { title: "Call the landlord", dueDate: "2026-10-06", priority: 3 },
+      auth,
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(exchanger.tokenFor).toHaveBeenCalledWith(auth, "todos:write");
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect((url as URL).href).toBe("https://nexus.test/api/todos");
+    expect(init.method).toBe("POST");
+    expect(init.headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(init.body)).toEqual({
+      title: "Call the landlord",
+      dueDate: "2026-10-06",
+      priority: 3,
+    });
+  });
+
+  it("keeps null in a PATCH body (it clears the field) and sends path values only in the path", async () => {
+    fetchFn.mockResolvedValue(new Response("{}", { status: 200 }));
+    await runner.run(tool("todos.update")!, { id: ID, dueDate: null }, auth);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect((url as URL).href).toBe(`https://nexus.test/api/todos/${ID}`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ dueDate: null });
+  });
+
+  it("sends no body for an operation without body fields", async () => {
+    fetchFn.mockResolvedValue(new Response("{}", { status: 200 }));
+    await runner.run(tool("todos.complete")!, { id: ID }, auth);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect((url as URL).href).toBe(
+      `https://nexus.test/api/todos/${ID}/complete`,
+    );
+    expect(init.body).toBeUndefined();
+    expect(init.headers["content-type"]).toBeUndefined();
   });
 });
 
