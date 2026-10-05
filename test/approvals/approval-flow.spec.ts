@@ -147,23 +147,54 @@ describe("ApprovalFlow", () => {
     expect(approvals.claim).not.toHaveBeenCalled();
   });
 
-  it("tells the retry after a denial that it was denied, without asking again", async () => {
-    approvals.findLive.mockResolvedValue(null);
-    approvals.takeOutcome.mockResolvedValue(approval("DENIED"));
-    const gate = await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
-    expect(gate).toMatchObject({ kind: "result", outcome: "DENIED" });
-    expect(text(gate)).toMatch(/denied this action/);
-    expect(approvals.takeOutcome).toHaveBeenCalledWith("sub-1", CLAUDE, tool, {
-      id: TODO,
+  describe("the retry after the approval page", () => {
+    const retry = { urlElicitation: true, retried: true };
+
+    it("hears that the user denied it, without a new approval", async () => {
+      approvals.findLatest.mockResolvedValue(approval("DENIED"));
+      const gate = await flow.gate("sub-1", auth, tool, { id: TODO }, retry);
+      expect(gate).toMatchObject({ kind: "result", outcome: "DENIED" });
+      expect(text(gate)).toMatch(/denied this action/);
+      expect(approvals.findLatest).toHaveBeenCalledWith("sub-1", CLAUDE, tool, {
+        id: TODO,
+      });
+      expect(approvals.create).not.toHaveBeenCalled();
     });
-    expect(approvals.create).not.toHaveBeenCalled();
+
+    it("hears that it expired", async () => {
+      approvals.findLatest.mockResolvedValue(approval("EXPIRED"));
+      const gate = await flow.gate("sub-1", auth, tool, { id: TODO }, retry);
+      expect(text(gate)).toMatch(/expired or was cancelled/);
+      expect(approvals.create).not.toHaveBeenCalled();
+    });
+
+    it("runs once it was approved", async () => {
+      approvals.findLatest.mockResolvedValue(approval("APPROVED"));
+      approvals.claim.mockResolvedValue({ id: TODO });
+      await expect(
+        flow.gate("sub-1", auth, tool, { id: TODO }, retry),
+      ).resolves.toEqual({ kind: "run", args: { id: TODO } });
+    });
   });
 
-  it("marks a refusal it answered during the wait as told", async () => {
-    approvals.findLive.mockResolvedValue(approval("PENDING"));
-    approvals.waitForDecision.mockResolvedValue(approval("DENIED"));
-    await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
-    expect(approvals.markReported).toHaveBeenCalledWith("a-1");
+  it("asks the user anew when they request it again after a denial", async () => {
+    approvals.findLatest.mockResolvedValue(approval("DENIED"));
+    approvals.findLive.mockResolvedValue(null);
+    runner.readItem.mockResolvedValue({ title: "Buy milk" });
+    approvals.create.mockResolvedValue(approval("PENDING"));
+    const gate = await flow.gate(
+      "sub-1",
+      auth,
+      tool,
+      { id: TODO },
+      {
+        urlElicitation: true,
+        retried: false,
+      },
+    );
+    expect(gate).toMatchObject({ kind: "elicit" });
+    expect(approvals.findLatest).not.toHaveBeenCalled();
+    expect(approvals.create).toHaveBeenCalled();
   });
 
   it("asks nothing when the item is already gone", async () => {

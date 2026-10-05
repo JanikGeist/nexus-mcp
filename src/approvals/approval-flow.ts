@@ -52,6 +52,19 @@ export class ApprovalFlow {
     args: Record<string, unknown>,
     options: GateOptions,
   ): Promise<ApprovalGate> {
+    // The client's retry after it sent the user to the approval page: answer
+    // from that approval (denied, expired, approved or still waiting). Any
+    // other call never reuses a finished approval; it asks the user anew.
+    if (options.retried) {
+      const latest = await this.approvals.findLatest(
+        userId,
+        auth.clientId,
+        tool,
+        args,
+      );
+      if (latest && latest.status !== "PENDING") return this.answer(latest);
+    }
+
     let approval = await this.approvals.findLive(
       userId,
       auth.clientId,
@@ -61,15 +74,6 @@ export class ApprovalFlow {
     if (approval?.status === "APPROVED") return this.claim(approval);
 
     if (!approval) {
-      // The retry after a denial (or expiry) hears that, once.
-      const refused = await this.approvals.takeOutcome(
-        userId,
-        auth.clientId,
-        tool,
-        args,
-      );
-      if (refused) return refusal(refused.status);
-
       const item = await this.readItem(tool, args, auth);
       // Nothing to ask the user about (e.g. a retry after it was deleted).
       if (item === null) {
@@ -111,17 +115,28 @@ export class ApprovalFlow {
       options.retried ? RETRY_WAIT_MS : DECISION_WAIT_MS,
       options.signal,
     );
-    if (!decided) return refusal("CANCELLED");
-    if (decided.status === "APPROVED") return this.claim(decided);
-    if (decided.status === "PENDING") {
+    if (decided?.status === "PENDING") {
       return refuse(
         `Approval needed: the user has to approve this action at ${url} (within 5 minutes). Tell them, then call this tool again with exactly the same arguments.`,
         "APPROVAL_NEEDED",
       );
     }
-    // Told now, so the next identical call asks the user again.
-    await this.approvals.markReported(decided.id);
-    return refusal(decided.status);
+    return decided ? this.answer(decided) : refusal("CANCELLED");
+  }
+
+  /** The answer for an approval the user already decided (or that ran out). */
+  private answer(approval: Approval): Promise<ApprovalGate> | ApprovalGate {
+    switch (approval.status) {
+      case "APPROVED":
+        return this.claim(approval);
+      case "USED":
+        return refuse(
+          "This action was already carried out after the user approved it. Nothing more was done.",
+          "DENIED",
+        );
+      default:
+        return refusal(approval.status);
+    }
   }
 
   private async claim(approval: Approval): Promise<ApprovalGate> {

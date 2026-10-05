@@ -60,7 +60,6 @@ export interface ApprovalView {
 }
 
 const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
-const REFUSED: ApprovalStatus[] = ["DENIED", "EXPIRED", "CANCELLED"];
 
 /**
  * Sensitive tool calls wait for the user's approval on the Connected AI page.
@@ -121,41 +120,25 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * A refusal of this exact call (denied, expired or cancelled) the agent
-   * hasn't been told yet, handed out once: the retry after a denial hears
-   * "denied" instead of asking the user again. Only recent ones count, so an
-   * old refusal never answers a new request.
+   * The newest approval of this exact call, whatever its state, if it is
+   * recent: what the client's retry after the approval page is answered from.
    */
-  async takeOutcome(
+  async findLatest(
     userId: string,
     clientId: string,
     tool: ApiTool,
     args: Record<string, unknown>,
   ): Promise<Approval | null> {
-    const now = this.now();
-    const row = await this.prisma.approval.findFirst({
+    return this.prisma.approval.findFirst({
       where: {
         userId,
         clientId,
         tool: tool.name,
         argsHash: argsHash(args),
-        status: { in: REFUSED },
-        reportedAt: null,
-        createdAt: { gt: new Date(now.getTime() - 2 * APPROVAL_TTL_MS) },
+        createdAt: { gt: new Date(this.now().getTime() - 2 * APPROVAL_TTL_MS) },
       },
       orderBy: { createdAt: "desc" },
     });
-    if (!row) return null;
-    return (await this.markReported(row.id)) ? row : null;
-  }
-
-  /** Records that the agent was told the outcome; false if it already was. */
-  async markReported(id: string): Promise<boolean> {
-    const { count } = await this.prisma.approval.updateMany({
-      where: { id, reportedAt: null },
-      data: { reportedAt: this.now() },
-    });
-    return count === 1;
   }
 
   /**

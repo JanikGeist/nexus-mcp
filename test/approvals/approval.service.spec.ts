@@ -40,7 +40,6 @@ const row = (over: Record<string, unknown> = {}) => ({
   expiresAt: new Date(NOW.getTime() + APPROVAL_TTL_MS),
   decidedAt: null,
   usedAt: null,
-  reportedAt: null,
   ...over,
 });
 
@@ -142,41 +141,20 @@ describe("ApprovalService", () => {
     });
   });
 
-  describe("takeOutcome", () => {
-    it("hands out a recent refusal of the same call once", async () => {
-      prisma.approval.findFirst.mockResolvedValue(
-        row({ status: "DENIED" }) as never,
-      );
-      prisma.approval.updateMany.mockResolvedValue({ count: 1 });
-      await expect(
-        service.takeOutcome("sub-1", CLAUDE, tool, { id: TODO }),
-      ).resolves.toMatchObject({ status: "DENIED" });
-      expect(prisma.approval.findFirst).toHaveBeenCalledWith({
-        where: {
-          userId: "sub-1",
-          clientId: CLAUDE,
-          tool: "todos.delete",
-          argsHash: argsHash({ id: TODO }),
-          status: { in: ["DENIED", "EXPIRED", "CANCELLED"] },
-          reportedAt: null,
-          createdAt: { gt: new Date(NOW.getTime() - 2 * APPROVAL_TTL_MS) },
-        },
-        orderBy: { createdAt: "desc" },
-      });
-      expect(prisma.approval.updateMany).toHaveBeenCalledWith({
-        where: { id: APPROVAL, reportedAt: null },
-        data: { reportedAt: NOW },
-      });
-    });
-
-    it("gives nothing when a parallel call already told it", async () => {
-      prisma.approval.findFirst.mockResolvedValue(
-        row({ status: "DENIED" }) as never,
-      );
-      prisma.approval.updateMany.mockResolvedValue({ count: 0 });
-      await expect(
-        service.takeOutcome("sub-1", CLAUDE, tool, { id: TODO }),
-      ).resolves.toBeNull();
+  it("finds the newest recent approval of the same call, in any state", async () => {
+    prisma.approval.findFirst.mockResolvedValue(
+      row({ status: "DENIED" }) as never,
+    );
+    await service.findLatest("sub-1", CLAUDE, tool, { id: TODO });
+    expect(prisma.approval.findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: "sub-1",
+        clientId: CLAUDE,
+        tool: "todos.delete",
+        argsHash: argsHash({ id: TODO }),
+        createdAt: { gt: new Date(NOW.getTime() - 2 * APPROVAL_TTL_MS) },
+      },
+      orderBy: { createdAt: "desc" },
     });
   });
 
