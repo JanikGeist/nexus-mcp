@@ -25,28 +25,40 @@ describe("AccessService", () => {
     prisma.userState.findUnique.mockResolvedValue(null);
   });
 
-  const connection = (status: string, activatedAt: Date | null = BEFORE) =>
+  const connection = (
+    status: string,
+    activatedAt: Date | null = BEFORE,
+    scopeOverrides: unknown[] = [],
+  ) =>
     prisma.connection.findUnique.mockResolvedValue({
       status,
       activatedAt,
+      scopeOverrides,
     } as never);
 
   it("lets an accepted, confirmed connection through", async () => {
     connection("ACTIVE");
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toBeUndefined();
+    await expect(
+      access.denial("sub-1", CLAUDE, "nexus:read"),
+    ).resolves.toBeUndefined();
     expect(prisma.riskAcknowledgment.count).toHaveBeenCalledWith({
       where: { userId: "sub-1", version: RISK_NOTICE.version },
     });
     expect(prisma.connection.findUnique).toHaveBeenCalledWith({
       where: { userId_clientId: { userId: "sub-1", clientId: CLAUDE } },
+      include: { scopeOverrides: { where: { scope: "nexus:read" } } },
     });
   });
 
   it("asks for the risk notice first, before anything else", async () => {
     prisma.riskAcknowledgment.count.mockResolvedValue(0);
     connection("ACTIVE");
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toBe(
-      "The user has to accept the AI connector terms at https://nexus.test/ai first. Ask them to do that, then try again.",
+    await expect(access.denial("sub-1", CLAUDE, "nexus:read")).resolves.toEqual(
+      {
+        outcome: "TERMS",
+        message:
+          "The user has to accept the AI connector terms at https://nexus.test/ai first. Ask them to do that, then try again.",
+      },
     );
     expect(prisma.connection.findUnique).not.toHaveBeenCalled();
   });
@@ -57,16 +69,24 @@ describe("AccessService", () => {
   ])("asks to confirm %s", async (_label, status) => {
     if (status) connection(status, null);
     else prisma.connection.findUnique.mockResolvedValue(null);
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toMatch(
-      /new AI connection: the user has to confirm it at https:\/\/nexus\.test\/ai/,
-    );
+    await expect(
+      access.denial("sub-1", CLAUDE, "nexus:read"),
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(
+        /new AI connection: the user has to confirm it at https:\/\/nexus\.test\/ai/,
+      ),
+    });
   });
 
   it("refuses a disconnected connection, whatever token it presents", async () => {
     connection("BLOCKED");
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toMatch(
-      /disconnected by the user. Only they can allow it again/,
-    );
+    await expect(
+      access.denial("sub-1", CLAUDE, "nexus:read"),
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(
+        /disconnected by the user. Only they can allow it again/,
+      ),
+    });
   });
 
   it("refuses an active connection last allowed before Disconnect all", async () => {
@@ -74,9 +94,35 @@ describe("AccessService", () => {
     prisma.userState.findUnique.mockResolvedValue({
       blockedSince: AFTER,
     } as never);
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toMatch(
-      /disconnected by the user/,
-    );
+    await expect(
+      access.denial("sub-1", CLAUDE, "nexus:read"),
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(/disconnected by the user/),
+    });
+  });
+
+  it("refuses a permission the user switched off, saying only they can turn it on", async () => {
+    connection("ACTIVE", BEFORE, [{ scope: "todos:write" }]);
+    await expect(
+      access.denial("sub-1", CLAUDE, "todos:write"),
+    ).resolves.toEqual({
+      outcome: "SWITCHED_OFF",
+      message:
+        'The user switched off the permission "Create and change your todos" for this AI connection. Only they can switch it back on, at https://nexus.test/ai; asking for it again won\'t help.',
+    });
+  });
+
+  it("knows whether a permission is switched off for the connection", async () => {
+    prisma.scopeOverride.count.mockResolvedValue(1);
+    await expect(
+      access.isSwitchedOff("sub-1", CLAUDE, "todos:write"),
+    ).resolves.toBe(true);
+    expect(prisma.scopeOverride.count).toHaveBeenCalledWith({
+      where: {
+        scope: "todos:write",
+        connection: { userId: "sub-1", clientId: CLAUDE },
+      },
+    });
   });
 
   it("lets a connection allowed again after Disconnect all through", async () => {
@@ -84,7 +130,9 @@ describe("AccessService", () => {
     prisma.userState.findUnique.mockResolvedValue({
       blockedSince: AFTER,
     } as never);
-    await expect(access.denial("sub-1", CLAUDE)).resolves.toBeUndefined();
+    await expect(
+      access.denial("sub-1", CLAUDE, "nexus:read"),
+    ).resolves.toBeUndefined();
   });
 });
 

@@ -229,6 +229,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
       prisma.connection.findUnique.mockResolvedValue({
         status: "ACTIVE",
         activatedAt: new Date(),
+        scopeOverrides: [],
       } as never);
       const client = await connect(await realm.sign(), mode);
       try {

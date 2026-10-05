@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -25,16 +26,20 @@ import {
 } from "@janikgeist/nexus-authz";
 import { ConnectionsService } from "../connections/connections.service";
 import { AcknowledgmentService } from "../connections/acknowledgment.service";
+import { ActivityService } from "../connections/activity.service";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig } from "../config/mcp-config";
 import { PageRequestGuard } from "./page-request.guard";
 import {
   AcceptNoticeDto,
   AcknowledgmentDoc,
+  ActivityPageDoc,
   BlockAllResultDoc,
   ConnectionListDoc,
-  SetupDoc,
   ConnectionViewDoc,
+  QueryActivityDto,
+  SetPermissionDto,
+  SetupDoc,
   UpdateConnectionDto,
 } from "./page.dto";
 
@@ -50,6 +55,7 @@ export class PageController {
   constructor(
     private readonly connections: ConnectionsService,
     private readonly acknowledgments: AcknowledgmentService,
+    private readonly activity: ActivityService,
     @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
 
@@ -86,6 +92,40 @@ export class PageController {
     @Body() dto: UpdateConnectionDto,
   ) {
     return this.connections.setStatus(identity.userId, id, dto.status);
+  }
+
+  @Put("connections/:id/permissions/:scope")
+  @ApiOperation({
+    summary:
+      "Switch one permission of a connection on or off (a switched-off one is refused even if Keycloak grants it)",
+  })
+  @ApiOkResponse({ type: ConnectionViewDoc })
+  @ApiNotFoundResponse({ description: "Unknown connection or permission" })
+  setPermission(
+    @CurrentIdentity() identity: Identity,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Param("scope") scope: string,
+    @Body() dto: SetPermissionDto,
+  ) {
+    return this.connections.setPermission(
+      identity.userId,
+      id,
+      scope,
+      dto.enabled,
+    );
+  }
+
+  @Get("activity")
+  @ApiOperation({
+    summary:
+      "The caller's AI activity, newest first: one row per tool call, never arguments or results",
+  })
+  @ApiOkResponse({ type: ActivityPageDoc })
+  listActivity(
+    @CurrentIdentity() identity: Identity,
+    @Query() query: QueryActivityDto,
+  ) {
+    return this.activity.list(identity.userId, query);
   }
 
   @Post("connections/block-all")

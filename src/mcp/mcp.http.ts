@@ -11,10 +11,11 @@ import { bearerAuth, type AuthenticatedRequest } from "../http/bearer-auth";
 import { originGuard } from "../http/origin-guard";
 import { protectedResourceMetadata } from "../http/protected-resource-metadata";
 import { RateLimiter, rateLimit } from "../http/rate-limit";
-import { buildMcpServer } from "./mcp-server";
+import { buildMcpServer, type ToolHooks } from "./mcp-server";
 import { ToolRegistry } from "../tools/tool-registry";
 import { ApiToolRunner } from "../tools/api-tool-runner";
 import { AccessService } from "../connections/access.service";
+import { ActivityService } from "../connections/activity.service";
 
 /** The MCP endpoint's path: the canonical URI is `https://mcp.<domain>/mcp`. */
 export const MCP_PATH = "/mcp";
@@ -36,13 +37,37 @@ export function mountMcp(app: INestApplication): void {
   // before its result, then SSE (Traefik's router has a flushInterval for that).
   const registry = app.get(ToolRegistry);
   const runner = app.get(ApiToolRunner);
-  const accessService = app.get(AccessService);
-  const access = async (auth: AuthInfo | undefined) => {
-    if (!auth) return "The request was not authenticated.";
-    return accessService.denial(identityOf(auth).userId, auth.clientId);
+  const access = app.get(AccessService);
+  const activity = app.get(ActivityService);
+  // The Connected AI page's decisions, bound to this request's verified caller.
+  const hooksFor = (auth: AuthInfo | undefined): ToolHooks => {
+    if (!auth) {
+      return {
+        denial: async () => ({
+          outcome: "ERROR",
+          message: "The request was not authenticated.",
+        }),
+        switchedOff: async () => false,
+        record: () => undefined,
+      };
+    }
+    const { userId } = identityOf(auth);
+    return {
+      denial: (scope) => access.denial(userId, auth.clientId, scope),
+      switchedOff: (scope) =>
+        access.isSwitchedOff(userId, auth.clientId, scope),
+      record: (tool, outcome, status) =>
+        void activity.record({
+          userId,
+          clientId: auth.clientId,
+          tool,
+          outcome,
+          ...(status !== undefined ? { status } : {}),
+        }),
+    };
   };
   const handler = createMcpHandler(
-    () => buildMcpServer(registry.tools(), runner, access),
+    (ctx) => buildMcpServer(registry.tools(), runner, hooksFor(ctx.authInfo)),
     {
       onerror: (err) => logger.warn(`MCP request rejected: ${err.message}`),
     },
@@ -54,7 +79,7 @@ export function mountMcp(app: INestApplication): void {
   const recordConnection: RequestHandler = (req, _res, next) => {
     const auth = (req as AuthenticatedRequest).auth;
     connections
-      .touch(identityOf(auth).userId, auth.clientId)
+      .touch(identityOf(auth).userId, auth.clientId, auth.scopes)
       .then(() => next(), next);
   };
 

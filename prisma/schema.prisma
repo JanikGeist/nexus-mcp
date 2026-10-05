@@ -37,8 +37,13 @@ model Connection {
   // Last confirm / "Allow again"; compared with UserState.blockedSince.
   activatedAt  DateTime? @map("activated_at")
   blockedAt    DateTime? @map("blocked_at")
+  // Scopes of the client's most recent token (space-separated): what the user
+  // consented to in Keycloak, shown next to the permission switches.
+  lastScopes   String?   @map("last_scopes") @db.VarChar(1000)
   firstSeen    DateTime  @default(now()) @map("first_seen")
   lastSeen     DateTime  @default(now()) @map("last_seen")
+
+  scopeOverrides ScopeOverride[]
 
   @@unique([userId, clientId(length: 191)])
   @@index([userId])
@@ -83,4 +88,36 @@ model OutboxMessage {
 
   @@index([sentAt, createdAt])
   @@map("outbox_messages")
+}
+
+// A permission the user switched off for one connection (TKT-80). Wins over
+// the token: Keycloak would grant the scope again from the stored consent, so
+// nexus-mcp keeps refusing it until the user switches it back on.
+model ScopeOverride {
+  id           String     @id @default(uuid()) @db.Char(36)
+  connectionId String     @map("connection_id") @db.Char(36)
+  scope        String     @db.VarChar(64)
+  disabledAt   DateTime   @default(now()) @map("disabled_at")
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, scope])
+  @@map("scope_overrides")
+}
+
+// One row per tool call, denied ones included. Never arguments or results:
+// they may carry personal data. Kept 90 days.
+model ActivityLog {
+  id        String   @id @default(uuid()) @db.Char(36)
+  userId    String   @map("user_id") @db.VarChar(64)
+  clientId  String   @map("client_id") @db.VarChar(512)
+  tool      String   @db.VarChar(100)
+  // OK | TERMS | PENDING | BLOCKED | SWITCHED_OFF | PERMISSION_MISSING | INVALID_INPUT | API_ERROR | ERROR
+  outcome   String   @db.VarChar(32)
+  // HTTP status the service answered, when it was called.
+  status    Int?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("activity_logs")
 }

@@ -1,15 +1,32 @@
 import {
   McpServer,
   fromJsonSchema,
+  type CallToolResult,
   type ScopeChallengeHandler,
+  type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
 import { identityOf } from "../auth/token-verifier";
 import { READ_SCOPE } from "../config/mcp-config";
-import type { AuthInfo, CallToolResult } from "@modelcontextprotocol/server";
+import type { Denial } from "../connections/access.service";
+import type { ActivityOutcome } from "../connections/activity.service";
 import type { ApiToolRunner } from "../tools/api-tool-runner";
 import type { ApiTool } from "../tools/openapi-tools";
 
 export const SERVER_INFO = { name: "nexus-of-constructs", version: "1.0.0" };
+
+/**
+ * What the Connected AI page decides about calls of this request's caller
+ * (bound to the verified token in mcp.http). Without hooks (unit tests)
+ * nothing is refused and nothing is recorded.
+ */
+export interface ToolHooks {
+  /** Why a call needing `scope` is refused (terms, unconfirmed, disconnected, switched off). */
+  denial(scope: string): Promise<Denial | undefined>;
+  /** The user switched this permission off: no step-up challenge for it. */
+  switchedOff(scope: string): Promise<boolean>;
+  /** One activity-log row; must not throw. */
+  record(tool: string, outcome: ActivityOutcome, status?: number): void;
+}
 
 /**
  * Builds the MCP server for one request (stateless serving: a fresh instance
@@ -17,25 +34,21 @@ export const SERVER_INFO = { name: "nexus-of-constructs", version: "1.0.0" };
  * verified token passed through as `authInfo`. `apiTools` are the services'
  * `@McpTool` operations as currently loaded by the ToolRegistry.
  */
-/** Why a tool call is refused (risk notice, unconfirmed or disconnected connection); `undefined` = go ahead. */
-export type AccessCheck = (
-  auth: AuthInfo | undefined,
-) => Promise<string | undefined>;
-
 export function buildMcpServer(
   apiTools: ApiTool[] = [],
   runner?: ApiToolRunner,
-  access?: AccessCheck,
+  hooks?: ToolHooks,
 ): McpServer {
-  // Every tool, whoami included, runs only for an accepted, confirmed and
-  // not disconnected connection. Without a check (unit tests) nothing is refused.
+  // Every tool, whoami included, runs only when the page allows it, and every
+  // call (refused ones too) leaves an activity row.
   const refusal = async (
-    auth: AuthInfo | undefined,
+    tool: string,
+    scope: string,
   ): Promise<CallToolResult | undefined> => {
-    const denial = access ? await access(auth) : undefined;
-    return denial === undefined
-      ? undefined
-      : { isError: true, content: [{ type: "text", text: denial }] };
+    const denial = hooks ? await hooks.denial(scope) : undefined;
+    if (denial === undefined) return undefined;
+    hooks?.record(tool, denial.outcome);
+    return { isError: true, content: [{ type: "text", text: denial.message }] };
   };
 
   const server = new McpServer(SERVER_INFO, {
@@ -55,8 +68,9 @@ export function buildMcpServer(
       },
     },
     async (ctx) => {
-      const refused = await refusal(ctx.http?.authInfo);
+      const refused = await refusal("nexus.whoami", READ_SCOPE);
       if (refused) return refused;
+      hooks?.record("nexus.whoami", "OK");
       const { userId, username } = identityOf(ctx.http?.authInfo);
       return {
         content: [
@@ -76,8 +90,9 @@ export function buildMcpServer(
           description: needsGrant
             ? `${tool.description} Requires the permission ${tool.scope}; the user is asked to grant it on first use.`
             : tool.description,
-          inputSchema: fromJsonSchema<Record<string, unknown>>(
-            tool.inputSchema,
+          inputSchema: recordingInvalid(
+            fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
+            () => hooks?.record(tool.name, "INVALID_INPUT"),
           ),
           annotations: {
             readOnlyHint: readOnly,
@@ -85,11 +100,17 @@ export function buildMcpServer(
             idempotentHint: tool.hints.idempotent,
             openWorldHint: false,
           },
-          ...(needsGrant ? { scopeChallenge: scopeChallenge(tool.scope) } : {}),
+          ...(needsGrant
+            ? { scopeChallenge: scopeChallenge(tool.scope, tool.name, hooks) }
+            : {}),
         },
-        async (args, ctx) =>
-          (await refusal(ctx.http?.authInfo)) ??
-          runner.run(tool, args, ctx.http?.authInfo),
+        async (args, ctx) => {
+          const refused = await refusal(tool.name, tool.scope);
+          if (refused) return refused;
+          const run = await runner.run(tool, args, ctx.http?.authInfo);
+          hooks?.record(tool.name, run.outcome, run.status);
+          return run.result;
+        },
       );
     }
   }
@@ -98,18 +119,50 @@ export function buildMcpServer(
 }
 
 /**
+ * The SDK rejects input that doesn't match the schema before the tool runs;
+ * this lets the activity log see those calls too.
+ */
+function recordingInvalid<T>(
+  schema: StandardSchemaWithJSON<T, T>,
+  onInvalid: () => void,
+): StandardSchemaWithJSON<T, T> {
+  const standard = schema["~standard"];
+  return {
+    "~standard": {
+      ...standard,
+      validate: (value: unknown) => {
+        const result = standard.validate(value);
+        const check = (r: Awaited<typeof result>) => {
+          if (r.issues) onInvalid();
+          return r;
+        };
+        return result instanceof Promise ? result.then(check) : check(result);
+      },
+    },
+  };
+}
+
+/**
  * Step-up (MCP "Scope Challenge Handling"): a call to a tool whose scope the
  * token lacks is answered with HTTP 403 `insufficient_scope` before the tool
  * runs, so the client re-authorizes and the user sees the new permission on
  * the consent screen. The challenge names the tool's scope plus `nexus:read`,
  * which every request needs; clients union it with what they already hold.
- * The check before the token exchange (`exchangeScope`) stays the barrier
- * for anything that gets past this, e.g. a scope the user switched off.
+ * A permission the user switched off is never asked for: the tool then runs
+ * into the access check and is refused with a clear message instead (Keycloak
+ * would grant the scope again from the stored consent). The check before the
+ * token exchange (`exchangeScope`) stays the barrier for anything that gets past.
  */
-export function scopeChallenge(scope: string): ScopeChallengeHandler {
-  return ({ authInfo }) => {
+export function scopeChallenge(
+  scope: string,
+  tool?: string,
+  hooks?: ToolHooks,
+): ScopeChallengeHandler {
+  return async ({ authInfo }) => {
     if (authInfo === undefined || authInfo.scopes.includes(scope))
       return undefined;
+    if (hooks && (await hooks.switchedOff(scope))) return undefined;
+    if (tool) hooks?.record(tool, "PERMISSION_MISSING");
     return {
       scopes: [scope, READ_SCOPE],
       errorDescription: `This action needs the permission ${scope}`,

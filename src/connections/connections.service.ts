@@ -1,10 +1,13 @@
 import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
-import type { Connection, Prisma } from "@prisma/client";
+import type { Connection, Prisma, ScopeOverride } from "@prisma/client";
 import { OutboxService } from "@janikgeist/nexus-messaging";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig } from "../config/mcp-config";
 import { PrismaService } from "../prisma/prisma.service";
 import { TokenExchanger } from "../auth/token-exchange";
+import { ToolRegistry } from "../tools/tool-registry";
+import { hostOf } from "./client-host";
+import { knownScopes, scopeLabel } from "./scopes";
 
 export const CONNECTION_STATUSES = ["PENDING", "ACTIVE", "BLOCKED"] as const;
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
@@ -24,7 +27,22 @@ export interface ConnectionView {
   lastUsedAt: string;
   activatedAt: string | null;
   blockedAt: string | null;
+  permissions: PermissionView[];
 }
+
+/** One permission switch on a connection card. */
+export interface PermissionView {
+  scope: string;
+  /** The consent text, e.g. "Create and change your todos". */
+  label: string;
+  /** The user allowed it in Keycloak (it was in the client's last token). */
+  granted: boolean;
+  /** Not switched off here. A granted but switched-off scope is refused. */
+  enabled: boolean;
+}
+
+type ConnectionRow = Connection & { scopeOverrides: ScopeOverride[] };
+const withOverrides = { scopeOverrides: true } as const;
 
 /** Which AI clients a user has connected, their state and when they were last used. */
 @Injectable()
@@ -35,6 +53,7 @@ export class ConnectionsService {
     private readonly prisma: PrismaService,
     private readonly outbox: OutboxService,
     private readonly exchanger: TokenExchanger,
+    private readonly registry: ToolRegistry,
     @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
 
@@ -48,12 +67,14 @@ export class ConnectionsService {
   async touch(
     userId: string,
     clientId: string,
+    scopes: readonly string[] = [],
     now = new Date(),
   ): Promise<void> {
+    const lastScopes = scopes.join(" ").slice(0, 1000);
     try {
       const { count } = await this.prisma.connection.updateMany({
         where: { userId, clientId },
-        data: { lastSeen: now },
+        data: { lastSeen: now, lastScopes },
       });
       if (count > 0) return;
       await this.prisma.$transaction(async (tx) => {
@@ -62,6 +83,7 @@ export class ConnectionsService {
             userId,
             clientId,
             status: "PENDING",
+            lastScopes,
             firstSeen: now,
             lastSeen: now,
           },
@@ -81,8 +103,9 @@ export class ConnectionsService {
     const rows = await this.prisma.connection.findMany({
       where: { userId },
       orderBy: { firstSeen: "desc" },
+      include: withOverrides,
     });
-    return { items: rows.map(toView) };
+    return { items: rows.map((row) => this.toView(row)) };
   }
 
   /**
@@ -105,9 +128,48 @@ export class ConnectionsService {
         status === "ACTIVE"
           ? { status, activatedAt: now, blockedAt: null }
           : { status, blockedAt: now },
+      include: withOverrides,
     });
     if (status === "BLOCKED") this.exchanger.evict(userId, existing.clientId);
-    return toView(updated);
+    return this.toView(updated);
+  }
+
+  /**
+   * Switches one permission of one of the user's connections on or off
+   * (idempotent). Cached API tokens of the client are dropped either way, so
+   * the next call is decided afresh. Unknown permission or someone else's
+   * connection: 404.
+   */
+  async setPermission(
+    userId: string,
+    id: string,
+    scope: string,
+    enabled: boolean,
+  ): Promise<ConnectionView> {
+    if (!knownScopes(this.registry.operations()).includes(scope)) {
+      throw new NotFoundException("Unknown permission");
+    }
+    const existing = await this.prisma.connection.findFirst({
+      where: { id, userId },
+    });
+    if (!existing) throw new NotFoundException("Connection not found");
+    if (enabled) {
+      await this.prisma.scopeOverride.deleteMany({
+        where: { connectionId: existing.id, scope },
+      });
+    } else {
+      await this.prisma.scopeOverride.upsert({
+        where: { connectionId_scope: { connectionId: existing.id, scope } },
+        create: { connectionId: existing.id, scope },
+        update: {},
+      });
+    }
+    this.exchanger.evict(userId, existing.clientId);
+    const row = await this.prisma.connection.findUniqueOrThrow({
+      where: { id: existing.id },
+      include: withOverrides,
+    });
+    return this.toView(row);
   }
 
   /** "Disconnect all": every connection blocked, and a user-level marker for any it missed. */
@@ -136,8 +198,23 @@ export class ConnectionsService {
       this.prisma.connection.deleteMany({ where: { userId } }),
       this.prisma.userState.deleteMany({ where: { userId } }),
       this.prisma.riskAcknowledgment.deleteMany({ where: { userId } }),
+      this.prisma.activityLog.deleteMany({ where: { userId } }),
     ]);
     return count;
+  }
+
+  private toView(row: ConnectionRow): ConnectionView {
+    const granted = new Set((row.lastScopes ?? "").split(" "));
+    const off = new Set(row.scopeOverrides.map((o) => o.scope));
+    return {
+      ...baseView(row),
+      permissions: knownScopes(this.registry.operations()).map((scope) => ({
+        scope,
+        label: scopeLabel(scope),
+        granted: granted.has(scope),
+        enabled: !off.has(scope),
+      })),
+    };
   }
 
   /**
@@ -167,15 +244,7 @@ export class ConnectionsService {
   }
 }
 
-export function hostOf(clientId: string): string {
-  try {
-    return new URL(clientId).host || clientId;
-  } catch {
-    return clientId;
-  }
-}
-
-function toView(row: Connection): ConnectionView {
+function baseView(row: Connection): Omit<ConnectionView, "permissions"> {
   return {
     id: row.id,
     clientId: row.clientId,
