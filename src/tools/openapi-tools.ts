@@ -310,8 +310,9 @@ function buildInput(
 /**
  * Adds the fields of a JSON request body to the tool input. The body must be
  * an object schema, inline or a `#/components/schemas/...` reference (resolved
- * once, no nesting); its fields may be scalars, arrays of scalars or nullable
- * scalars. Anything else skips the operation.
+ * once); its fields may be scalars, nullable scalars, arrays of scalars, or
+ * arrays of flat objects (e.g. recipe lines) whose own fields are scalars,
+ * nullable scalars or arrays of scalars. Anything deeper skips the operation.
  */
 function addBody(
   schema: ToolInputSchema,
@@ -326,20 +327,11 @@ function addBody(
   if (!json || Object.keys(content).length !== 1)
     return { error: "the request body is not plain application/json" };
 
-  let body = json.schema;
-  if (typeof body?.["$ref"] === "string") {
-    const component = COMPONENT_REF.exec(body["$ref"])?.[1];
-    const components = (
-      document as {
-        components?: { schemas?: Record<string, Record<string, unknown>> };
-      }
-    )?.components?.schemas;
-    body = component ? components?.[component] : undefined;
-    if (!body)
-      return {
-        error: `request body schema ${String(json.schema?.["$ref"])} not found`,
-      };
-  }
+  const body = resolveRef(json.schema, document);
+  if (!body)
+    return {
+      error: `request body schema ${String(json.schema?.["$ref"])} not found`,
+    };
   const properties = body?.["properties"];
   if (
     body?.["type"] !== "object" ||
@@ -358,7 +350,7 @@ function addBody(
       return { error: "body field with an invalid name" };
     if (name in schema.properties)
       return { error: `body field ${name} clashes with a parameter` };
-    const property = copyBodySchema(value);
+    const property = copyBodySchema(value, document);
     if (!property)
       return { error: `body field ${name} has an unsupported schema` };
     schema.properties[name] = property;
@@ -368,11 +360,37 @@ function addBody(
   return { bodyParams };
 }
 
+/** A `#/components/schemas/...` reference resolved once (a component that is itself a reference is not followed). */
+function resolveRef(
+  schema: Record<string, unknown> | undefined,
+  document: unknown,
+): Record<string, unknown> | undefined {
+  if (typeof schema?.["$ref"] !== "string") return schema;
+  const component = COMPONENT_REF.exec(schema["$ref"])?.[1];
+  const components = (
+    document as {
+      components?: { schemas?: Record<string, Record<string, unknown>> };
+    }
+  )?.components?.schemas;
+  const resolved = component ? components?.[component] : undefined;
+  return resolved && resolved["$ref"] === undefined ? resolved : undefined;
+}
+
+/**
+ * A body field's schema. `document` is passed for the top level only: there an
+ * array may hold flat objects; inside such an object everything must be flat.
+ */
 function copyBodySchema(
   schema: Record<string, unknown> | undefined,
+  document?: unknown,
 ): Record<string, unknown> | undefined {
   if (schema?.["type"] === "array") {
-    const items = copySchema(schema["items"] as Record<string, unknown>);
+    const raw = schema["items"] as Record<string, unknown> | undefined;
+    const itemSchema = document === undefined ? raw : resolveRef(raw, document);
+    const items =
+      document !== undefined && itemSchema?.["type"] === "object"
+        ? copyObjectSchema(itemSchema)
+        : copySchema(itemSchema);
     if (!items) return undefined;
     const copy: Record<string, unknown> = { type: "array", items };
     for (const keyword of ARRAY_KEYWORDS) {
@@ -390,6 +408,31 @@ function copyBodySchema(
   if (schema?.["nullable"] === true) {
     copy["type"] = [copy["type"], "null"];
     if (Array.isArray(copy["enum"])) copy["enum"] = [...copy["enum"], null];
+  }
+  return copy;
+}
+
+/** A flat object (array item): its fields are scalars, nullable scalars or arrays of scalars. */
+function copyObjectSchema(
+  schema: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const properties = schema["properties"];
+  if (!properties || typeof properties !== "object") return undefined;
+  const required = Array.isArray(schema["required"]) ? schema["required"] : [];
+  const copy: Record<string, unknown> = {
+    type: "object",
+    properties: {},
+    required: [],
+    additionalProperties: false,
+  };
+  for (const [name, value] of Object.entries(
+    properties as Record<string, Record<string, unknown>>,
+  )) {
+    if (!PROPERTY_NAME.test(name)) return undefined;
+    const property = copyBodySchema(value);
+    if (!property) return undefined;
+    (copy["properties"] as Record<string, unknown>)[name] = property;
+    if (required.includes(name)) (copy["required"] as string[]).push(name);
   }
   return copy;
 }
