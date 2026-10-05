@@ -117,12 +117,13 @@ export class ApiToolRunner {
   /**
    * Reads one item through the public API with a read-only exchanged token,
    * for server-written texts such as the approval notification (the item's
-   * real title rather than what the AI said). `undefined` on any failure.
+   * real title rather than what the AI said). `null` when the service says
+   * the item doesn't exist (404), `undefined` on any other failure.
    */
   async readItem(
     path: string,
     auth: AuthInfo,
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<Record<string, unknown> | null | undefined> {
     try {
       const url = new URL(path, this.config.apiBaseUrl);
       if (url.origin !== this.config.apiBaseUrl.origin) return undefined;
@@ -135,6 +136,7 @@ export class ApiToolRunner {
         redirect: "manual",
         signal: AbortSignal.timeout(5_000),
       });
+      if (response.status === 404) return null;
       if (!response.ok) return undefined;
       const data: unknown = await response.json();
       return data && typeof data === "object" && !Array.isArray(data)

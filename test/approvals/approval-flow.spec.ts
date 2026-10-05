@@ -147,6 +147,15 @@ describe("ApprovalFlow", () => {
     expect(approvals.claim).not.toHaveBeenCalled();
   });
 
+  it("asks nothing when the item is already gone", async () => {
+    approvals.findLive.mockResolvedValue(null);
+    runner.readItem.mockResolvedValue(null);
+    const gate = await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
+    expect(gate).toMatchObject({ kind: "result", outcome: "API_ERROR" });
+    expect(text(gate)).toMatch(/doesn't exist/);
+    expect(approvals.create).not.toHaveBeenCalled();
+  });
+
   it("says so when too many approvals are waiting", async () => {
     approvals.findLive.mockResolvedValue(null);
     approvals.create.mockRejectedValue(new TooManyPendingError());

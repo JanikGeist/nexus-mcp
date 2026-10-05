@@ -61,13 +61,24 @@ export class ApprovalFlow {
     if (approval?.status === "APPROVED") return this.claim(approval);
 
     if (!approval) {
+      const item = await this.readItem(tool, args, auth);
+      // Nothing to ask the user about (e.g. a retry after it was deleted).
+      if (item === null) {
+        return refuse(
+          "That item doesn't exist (anymore), so there is nothing to approve or do.",
+          "API_ERROR",
+        );
+      }
+      const title = item?.[tool.preview?.title ?? ""];
       try {
         approval = await this.approvals.create(
           userId,
           auth.clientId,
           tool,
           args,
-          await this.itemTitle(tool, args, auth),
+          typeof title === "string" || typeof title === "number"
+            ? String(title)
+            : undefined,
         );
       } catch (err) {
         if (err instanceof TooManyPendingError) {
@@ -123,11 +134,12 @@ export class ApprovalFlow {
     return { kind: "run", args };
   }
 
-  private async itemTitle(
+  /** The item the call affects, as the service has it: `null` = gone, `undefined` = unknown. */
+  private async readItem(
     tool: ApiTool,
     args: Record<string, unknown>,
     auth: AuthInfo,
-  ): Promise<string | undefined> {
+  ): Promise<Record<string, unknown> | null | undefined> {
     if (!tool.preview) return undefined;
     let path: string;
     try {
@@ -135,11 +147,7 @@ export class ApprovalFlow {
     } catch {
       return undefined;
     }
-    const item = await this.runner.readItem(path, auth);
-    const title = item?.[tool.preview.title];
-    return typeof title === "string" || typeof title === "number"
-      ? String(title)
-      : undefined;
+    return this.runner.readItem(path, auth);
   }
 }
 
