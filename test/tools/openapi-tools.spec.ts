@@ -1,4 +1,7 @@
-import { buildApiTools } from "../../src/tools/openapi-tools";
+import {
+  buildApiOperations,
+  buildApiTools,
+} from "../../src/tools/openapi-tools";
 import { todosSpec } from "../fixtures/todos-openapi";
 
 const source = {
@@ -18,7 +21,7 @@ describe("buildApiTools", () => {
       ["todos.labels", "/api/todos/labels", "nexus:read"],
     ]);
     expect(problems).toEqual([
-      "todos: POST / skipped: only GET operations are tools so far",
+      "todos: POST /api/todos skipped: only GET operations are tools so far",
     ]);
 
     const list = tools[0]!;
@@ -121,5 +124,33 @@ describe("buildApiTools", () => {
       },
     };
     expect(buildApiTools(source, doc, [])[0]?.scope).toBe("todos:sensitive");
+  });
+
+  describe("buildApiOperations", () => {
+    it("includes opted-in write operations with their own scope", () => {
+      const ops = buildApiOperations(source, todosSpec(), []);
+      expect(ops.map((o) => [o.method, o.pathTemplate, o.scope])).toEqual([
+        ["GET", "/api/todos", "nexus:read"],
+        ["POST", "/api/todos", "todos:write"],
+        ["GET", "/api/todos/{id}", "nexus:read"],
+        ["GET", "/api/todos/labels", "nexus:read"],
+      ]);
+    });
+
+    it.each([
+      ["without a scope", {}],
+      ["with the read scope", { scope: "nexus:read" }],
+    ])("refuses a write operation %s", (_label, scope) => {
+      const problems: string[] = [];
+      const doc = {
+        paths: {
+          "/x": {
+            post: { "x-mcp": { name: "x", description: "d", ...scope } },
+          },
+        },
+      };
+      expect(buildApiOperations(source, doc, problems)).toEqual([]);
+      expect(problems.join()).toMatch(/is neither nexus:read nor todos:\*/);
+    });
   });
 });

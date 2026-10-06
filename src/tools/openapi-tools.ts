@@ -24,13 +24,22 @@ export interface ToolInputSchema {
   additionalProperties: false;
 }
 
-/** A service operation exposed as an MCP tool. */
-export interface ApiTool {
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+const METHODS: ReadonlySet<string> = new Set([
+  "get",
+  "post",
+  "put",
+  "patch",
+  "delete",
+]);
+
+/** A service operation opted in with `@McpTool` (any method). The mcp-gate allows exactly these. */
+export interface ApiOperation {
   /** `<source>.<name>`, e.g. `todos.list`. */
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
-  method: "GET";
+  method: HttpMethod;
   /** Public path template including the source's base path, e.g. `/api/todos/{id}`. */
   pathTemplate: string;
   pathParams: string[];
@@ -40,6 +49,9 @@ export interface ApiTool {
   sensitive: boolean;
   source: string;
 }
+
+/** An operation offered to AI clients as an MCP tool (GET only so far). */
+export type ApiTool = ApiOperation & { method: "GET" };
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 /** Characters a spec path may contain; `..`, `//`, schemes and query strings are rejected separately. */
@@ -57,18 +69,44 @@ const SCHEMA_KEYWORDS = [
 ] as const;
 const PARAM_TYPES = new Set(["string", "number", "integer", "boolean"]);
 
-/**
- * Builds the tools a service offers from its OpenAPI document. Only operations
- * marked with `x-mcp` qualify; everything doubtful is skipped and reported in
- * `problems` (a broken service spec must never widen what an AI client can
- * reach). The spec's `servers` is ignored: the public base path comes from
- * nexus-mcp's own config.
- */
+/** The tools a service offers: its opted-in GET operations. */
 export function buildApiTools(
   source: SpecSource,
   document: unknown,
   problems: string[],
 ): ApiTool[] {
+  return toolsOf(buildApiOperations(source, document, problems), problems);
+}
+
+/** The subset of operations nexus-mcp lists as tools; the rest is reported. */
+export function toolsOf(
+  operations: ApiOperation[],
+  problems: string[],
+): ApiTool[] {
+  const tools: ApiTool[] = [];
+  for (const operation of operations) {
+    if (operation.method === "GET") tools.push(operation as ApiTool);
+    else
+      problems.push(
+        `${operation.source}: ${operation.method} ${operation.pathTemplate} skipped: only GET operations are tools so far`,
+      );
+  }
+  return tools;
+}
+
+/**
+ * Builds the operations a service opted in from its OpenAPI document. Only
+ * operations marked with `x-mcp` qualify; everything doubtful is skipped and
+ * reported in `problems` (a broken service spec must never widen what an AI
+ * client can reach). GET defaults to `nexus:read`; other methods need their own
+ * `<source>:*` scope. The spec's `servers` is ignored: the public base path
+ * comes from nexus-mcp's own config.
+ */
+export function buildApiOperations(
+  source: SpecSource,
+  document: unknown,
+  problems: string[],
+): ApiOperation[] {
   const paths = (
     document as { paths?: Record<string, Record<string, unknown>> }
   )?.paths;
@@ -77,7 +115,7 @@ export function buildApiTools(
     return [];
   }
 
-  const tools: ApiTool[] = [];
+  const tools: ApiOperation[] = [];
   for (const [path, item] of Object.entries(paths)) {
     for (const [method, value] of Object.entries(item ?? {})) {
       const operation = value as {
@@ -90,8 +128,8 @@ export function buildApiTools(
       const skip = (reason: string) =>
         problems.push(`${where} skipped: ${reason}`);
 
-      if (method !== "get") {
-        skip("only GET operations are tools so far");
+      if (!METHODS.has(method)) {
+        skip("unsupported method");
         continue;
       }
       if (!SAFE_PATH.test(path) || path.includes("..") || path.includes("//")) {
@@ -113,9 +151,12 @@ export function buildApiTools(
         continue;
       }
       const scope =
-        extension.scope === undefined ? READ_SCOPE : extension.scope;
+        extension.scope === undefined && method === "get"
+          ? READ_SCOPE
+          : extension.scope;
       if (
         typeof scope !== "string" ||
+        (scope === READ_SCOPE && method !== "get") ||
         (scope !== READ_SCOPE && !scope.startsWith(`${source.name}:`))
       ) {
         skip(
@@ -138,7 +179,7 @@ export function buildApiTools(
         name,
         description: extension.description.trim(),
         inputSchema: input.schema,
-        method: "GET",
+        method: method.toUpperCase() as HttpMethod,
         pathTemplate: `${source.basePath}${path === "/" ? "" : path}`,
         pathParams: input.pathParams,
         queryParams: input.queryParams,

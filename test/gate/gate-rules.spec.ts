@@ -1,0 +1,206 @@
+import { decide } from "../../src/gate/gate-rules";
+import { buildApiOperations } from "../../src/tools/openapi-tools";
+import { todosSpec } from "../fixtures/todos-openapi";
+
+const operations = buildApiOperations(
+  {
+    name: "todos",
+    specUrl: new URL("http://x/openapi.json"),
+    basePath: "/api/todos",
+  },
+  todosSpec(),
+  [],
+);
+const expected = { clientId: "https://mcp.nexus.test/mcp", host: "nexus.test" };
+const ID = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
+const read = { azp: expected.clientId, scope: "profile email nexus:read" };
+const write = { azp: expected.clientId, scope: "profile email todos:write" };
+const req = (method: string, uri: string, host = "nexus.test") => ({
+  method,
+  uri,
+  host,
+});
+
+describe("mcp-gate rules", () => {
+  it.each([
+    ["the todo list", "GET", "/api/todos?day=2026-10-04&status=OPEN", read],
+    ["one todo", "GET", `/api/todos/${ID}`, read],
+    ["the labels", "GET", "/api/todos/labels", read],
+    ["an opted-in write with its scope", "POST", "/api/todos", write],
+  ])("allows %s", (_label, method, uri, claims) => {
+    expect(
+      decide(req(method, uri), claims, operations, expected),
+    ).toMatchObject({ allow: true });
+  });
+
+  it.each([
+    // not opted in
+    [
+      "DELETE on a todo",
+      "DELETE",
+      `/api/todos/${ID}`,
+      read,
+      /not an opted-in operation/,
+    ],
+    [
+      "PATCH on a todo",
+      "PATCH",
+      `/api/todos/${ID}`,
+      write,
+      /not an opted-in operation/,
+    ],
+    [
+      "recurring todos",
+      "GET",
+      "/api/todos/recurring",
+      read,
+      /not an opted-in operation/,
+    ],
+    [
+      "another service",
+      "GET",
+      "/api/user/me",
+      read,
+      /not an opted-in operation/,
+    ],
+    [
+      "a non-uuid id",
+      "GET",
+      "/api/todos/123",
+      read,
+      /not an opted-in operation/,
+    ],
+    [
+      "an id with a suffix",
+      "GET",
+      `/api/todos/${ID}/complete`,
+      read,
+      /not an opted-in operation/,
+    ],
+    // scope
+    [
+      "a write with only the read scope",
+      "POST",
+      "/api/todos",
+      read,
+      /lacks scope todos:write/,
+    ],
+    [
+      "a read with only the write scope",
+      "GET",
+      "/api/todos",
+      write,
+      /lacks scope nexus:read/,
+    ],
+    // admin / internal
+    ["an admin path", "GET", "/api/todos/admin", read, /admin and internal/],
+    [
+      "an internal path",
+      "GET",
+      "/api/todos/internal/x",
+      read,
+      /admin and internal/,
+    ],
+    [
+      "an uppercase admin path",
+      "GET",
+      "/api/ADMIN",
+      read,
+      /admin and internal/,
+    ],
+    // traversal and encoding tricks
+    [
+      "encoded slash traversal",
+      "GET",
+      "/api/todos/..%2Fuser/admin",
+      read,
+      /encoded or unusual/,
+    ],
+    [
+      "encoded dots",
+      "GET",
+      "/api/todos/%2e%2e/user",
+      read,
+      /encoded or unusual/,
+    ],
+    [
+      "an encoded uuid",
+      "GET",
+      `/api/todos/${ID.replace("-", "%2D")}`,
+      read,
+      /encoded or unusual/,
+    ],
+    ["a backslash", "GET", "/api/todos\\..\\user", read, /encoded or unusual/],
+    ["a double slash", "GET", "//api/todos", read, /empty, '\.' or '\.\.'/],
+    ["a trailing slash", "GET", "/api/todos/", read, /empty, '\.' or '\.\.'/],
+    [
+      "a dot segment",
+      "GET",
+      "/api/todos/./labels",
+      read,
+      /empty, '\.' or '\.\.'/,
+    ],
+    [
+      "a dot-dot segment",
+      "GET",
+      "/api/todos/../todos/labels",
+      read,
+      /empty, '\.' or '\.\.'/,
+    ],
+    [
+      "a different case",
+      "GET",
+      "/api/TODOS",
+      read,
+      /not an opted-in operation/,
+    ],
+    ["a matrix parameter", "GET", "/api/todos;x=1", read, /encoded or unusual/],
+    [
+      "an absolute URI",
+      "GET",
+      "http://evil.example/api/todos",
+      read,
+      /encoded or unusual/,
+    ],
+  ])("denies %s", (_label, method, uri, claims, reason) => {
+    const decision = decide(req(method, uri), claims, operations, expected);
+    expect(decision.allow).toBe(false);
+    expect(!decision.allow && decision.reason).toMatch(reason);
+  });
+
+  it("denies tokens of other clients, other hosts and missing forward headers", () => {
+    expect(
+      decide(
+        req("GET", "/api/todos"),
+        { ...read, azp: "oauth2-proxy" },
+        operations,
+        expected,
+      ),
+    ).toMatchObject({
+      allow: false,
+      reason: "token was not issued to nexus-mcp",
+    });
+    expect(
+      decide(
+        req("GET", "/api/todos", "evil.example"),
+        read,
+        operations,
+        expected,
+      ),
+    ).toMatchObject({
+      allow: false,
+      reason: "unexpected host",
+    });
+    expect(
+      decide(
+        { method: undefined, uri: "/api/todos", host: "nexus.test" },
+        read,
+        operations,
+        expected,
+      ).allow,
+    ).toBe(false);
+    expect(decide(req("GET", "/api/todos"), read, [], expected).allow).toBe(
+      false,
+    );
+  });
+});
