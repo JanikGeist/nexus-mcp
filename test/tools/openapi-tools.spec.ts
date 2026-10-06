@@ -302,6 +302,137 @@ describe("buildApiTools", () => {
     expect(problems.join()).toMatch(reason);
   });
 
+  describe("arrays of objects in a body", () => {
+    const recipeDoc = (line: Record<string, unknown>) => ({
+      paths: {
+        "/recipes": {
+          post: {
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/SaveRecipeDto" },
+                },
+              },
+            },
+            "x-mcp": {
+              name: "recipe_create",
+              description: "d",
+              scope: "todos:write",
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          SaveRecipeDto: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              steps: { type: "array", items: { type: "string" } },
+              ingredients: {
+                type: "array",
+                maxItems: 100,
+                items: { $ref: "#/components/schemas/RecipeLineDto" },
+              },
+            },
+            required: ["title"],
+          },
+          RecipeLineDto: line,
+        },
+      },
+    });
+
+    it("accepts one level of flat objects, resolving the item $ref", () => {
+      const problems: string[] = [];
+      const [tool] = buildApiOperations(
+        source,
+        recipeDoc({
+          type: "object",
+          properties: {
+            ingredientId: { type: "string", format: "uuid" },
+            amount: { type: "string", nullable: true },
+            unit: { type: "string", enum: ["G", "PIECE"], nullable: true },
+            tags: { type: "array", items: { type: "string" } },
+          },
+          required: ["ingredientId"],
+        }),
+        problems,
+      );
+      expect(problems).toEqual([]);
+      expect(tool!.inputSchema.properties["ingredients"]).toEqual({
+        type: "array",
+        maxItems: 100,
+        items: {
+          type: "object",
+          properties: {
+            ingredientId: { type: "string", format: "uuid" },
+            amount: { type: ["string", "null"] },
+            unit: { type: ["string", "null"], enum: ["G", "PIECE", null] },
+            tags: { type: "array", items: { type: "string" } },
+          },
+          required: ["ingredientId"],
+          additionalProperties: false,
+        },
+      });
+      expect(tool!.bodyParams).toEqual(["title", "steps", "ingredients"]);
+    });
+
+    it.each([
+      [
+        "an object inside an item",
+        {
+          type: "object",
+          properties: { ingredient: { type: "object", properties: {} } },
+        },
+      ],
+      [
+        "an array of objects inside an item",
+        {
+          type: "object",
+          properties: {
+            subs: {
+              type: "array",
+              items: { type: "object", properties: { a: { type: "string" } } },
+            },
+          },
+        },
+      ],
+      [
+        "a $ref inside an item",
+        {
+          type: "object",
+          properties: { x: { $ref: "#/components/schemas/SaveRecipeDto" } },
+        },
+      ],
+      ["an item without properties", { type: "object" }],
+      [
+        "an item that is itself a $ref",
+        { $ref: "#/components/schemas/SaveRecipeDto" },
+      ],
+    ])("skips the operation for %s", (_label, line) => {
+      const problems: string[] = [];
+      expect(buildApiOperations(source, recipeDoc(line), problems)).toEqual([]);
+      expect(problems.join()).toMatch(
+        /body field ingredients has an unsupported schema/,
+      );
+    });
+
+    it("refuses arrays of arrays", () => {
+      const problems: string[] = [];
+      const doc = recipeDoc({ type: "object", properties: {} });
+      (
+        doc.components.schemas.SaveRecipeDto.properties as Record<
+          string,
+          unknown
+        >
+      )["ingredients"] = {
+        type: "array",
+        items: { type: "array", items: { type: "string" } },
+      };
+      expect(buildApiOperations(source, doc, problems)).toEqual([]);
+    });
+  });
+
   it("requires exactly a special scope a write operation declares", () => {
     const doc = {
       paths: {

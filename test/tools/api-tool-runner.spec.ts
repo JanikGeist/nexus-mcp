@@ -183,6 +183,21 @@ describe("ApiToolRunner", () => {
     expect(JSON.parse(init.body)).toEqual({ dueDate: null });
   });
 
+  it("passes arrays of objects through to the body unchanged", async () => {
+    fetchFn.mockResolvedValue(new Response("{}", { status: 201 }));
+    const recipe = {
+      ...tool("todos.create")!,
+      bodyParams: ["title", "ingredients"],
+    };
+    const ingredients = [
+      { ingredientId: ID, amount: "2", unit: "PIECE" },
+      { ingredientId: ID, amount: null, unit: null },
+    ];
+    await runner.run(recipe, { title: "Soup", ingredients }, auth);
+    const [, init] = fetchFn.mock.calls[0]!;
+    expect(JSON.parse(init.body)).toEqual({ title: "Soup", ingredients });
+  });
+
   it("sends no body for an operation without body fields", async () => {
     fetchFn.mockResolvedValue(new Response("{}", { status: 200 }));
     await runner.run(tool("todos.complete")!, { id: ID }, auth);
