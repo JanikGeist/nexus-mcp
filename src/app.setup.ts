@@ -1,5 +1,9 @@
 import { ValidationPipe } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import {
+  ProblemDetailsFilter,
+  problemValidationExceptionFactory,
+} from "@janikgeist/nexus-http";
 import { mountMcp } from "./mcp/mcp.http";
 
 /**
@@ -12,12 +16,15 @@ export function configureApp(app: NestExpressApplication): void {
   app.set("trust proxy", 1);
   // The bearer token is the only credential; no framework banner needed.
   app.disable("x-powered-by");
-  // The Connected AI page API (Nest controllers); /mcp validates with the SDK.
+  // The Connected AI page API (Nest controllers); /mcp validates with the SDK
+  // and answers in JSON-RPC, so neither applies there.
+  app.useGlobalFilters(new ProblemDetailsFilter());
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
+      exceptionFactory: problemValidationExceptionFactory,
     }),
   );
   mountMcp(app);

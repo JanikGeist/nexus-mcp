@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@janikgeist/nexus-authz": "0.3.0",
+    "@janikgeist/nexus-http": "0.1.0",
     "@janikgeist/nexus-messaging": "0.1.1",
     "@modelcontextprotocol/node": "2.1.1",
     "@modelcontextprotocol/server": "2.3.0",

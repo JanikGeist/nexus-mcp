@@ -83,8 +83,16 @@ describe("Connected AI page API (e2e)", () => {
     });
   });
 
-  it("requires the forwarded identity", async () => {
-    await http().get("/connections").expect(401);
+  it("requires the forwarded identity, answering with Problem Details", async () => {
+    const res = await http()
+      .get("/connections")
+      .expect(401)
+      .expect("Content-Type", /^application\/problem\+json/);
+    expect(res.body).toMatchObject({
+      type: "about:blank",
+      title: "Unauthorized",
+      status: 401,
+    });
   });
 
   it("refuses any request carrying a token, even with an identity", async () => {

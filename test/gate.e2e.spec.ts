@@ -76,7 +76,15 @@ describe("mcp-gate (e2e)", () => {
   });
 
   it("answers 401 for no token, a token for another audience and an unsigned token", async () => {
-    await forward(undefined, "GET", "/api/todos").expect(401);
+    const denied = await forward(undefined, "GET", "/api/todos")
+      .expect(401)
+      .expect("Content-Type", /^application\/problem\+json/);
+    expect(denied.body).toEqual({
+      type: "about:blank",
+      title: "Unauthorized",
+      status: 401,
+      detail: "The access token is missing or invalid",
+    });
     await forward(
       await sign(
         { azp: "https://mcp.nexus.test/mcp", scope: "nexus:read" },
