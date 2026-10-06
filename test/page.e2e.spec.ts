@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test } from "@nestjs/testing";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
@@ -356,6 +357,70 @@ describe("Connected AI page API (e2e)", () => {
         .set("Origin", ORIGIN)
         .send({ status: "USED" })
         .expect(400);
+    });
+
+    describe("from the phone (ntfy buttons)", () => {
+      const TOKEN = "approve-token_0123456789";
+      const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+      const waiting = approval({
+        approveTokenHash: hash(TOKEN),
+        denyTokenHash: hash("deny-token"),
+      });
+
+      beforeEach(() => {
+        prisma.approval.findUnique.mockReset();
+        prisma.approval.findUnique.mockResolvedValue(waiting as never);
+      });
+
+      it("approves with the approve token alone, no session", async () => {
+        prisma.approval.updateMany.mockResolvedValue({ count: 1 });
+        await http()
+          .post(`/approval-actions/${APPROVAL}/approve`)
+          .set("Authorization", `Bearer ${TOKEN}`)
+          .expect(204);
+        expect(prisma.approval.updateMany).toHaveBeenCalledWith({
+          where: expect.objectContaining({
+            id: APPROVAL,
+            status: "PENDING",
+            approveTokenHash: hash(TOKEN),
+          }),
+          data: expect.objectContaining({
+            status: "APPROVED",
+            decidedVia: "phone",
+            approveTokenHash: null,
+            denyTokenHash: null,
+          }),
+        });
+      });
+
+      it.each([
+        ["no token", undefined, "approve"],
+        ["a wrong token", "Bearer guess", "approve"],
+        ["the approve token for deny", `Bearer ${TOKEN}`, "deny"],
+        ["a token in another scheme", `Basic ${TOKEN}`, "approve"],
+        ["an unknown decision", `Bearer ${TOKEN}`, "maybe"],
+      ])("is a 404 with %s", async (_label, authorization, decision) => {
+        const req = http().post(`/approval-actions/${APPROVAL}/${decision}`);
+        if (authorization) req.set("Authorization", authorization);
+        await req.expect(404);
+        expect(prisma.approval.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("is a 404 once the approval was decided or ran out", async () => {
+        prisma.approval.updateMany.mockResolvedValue({ count: 0 });
+        await http()
+          .post(`/approval-actions/${APPROVAL}/approve`)
+          .set("Authorization", `Bearer ${TOKEN}`)
+          .expect(404);
+      });
+
+      it("is a 404 for an unknown approval", async () => {
+        prisma.approval.findUnique.mockResolvedValue(null);
+        await http()
+          .post(`/approval-actions/${APPROVAL}/approve`)
+          .set("Authorization", `Bearer ${TOKEN}`)
+          .expect(404);
+      });
     });
   });
 

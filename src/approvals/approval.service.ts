@@ -1,3 +1,4 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   ConflictException,
   Inject,
@@ -65,6 +66,8 @@ export interface ApprovalView {
   createdAt: string;
   expiresAt: string;
   decidedAt: string | null;
+  /** Where the user decided: the approval page or an ntfy button. */
+  decidedVia: "browser" | "phone" | null;
 }
 
 const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
@@ -170,6 +173,9 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     if (waiting >= MAX_PENDING) throw new TooManyPendingError();
 
     const paths = previewPaths(tool.preview, args);
+    // Only the hashes are stored; the tokens go out once, in the ntfy push.
+    const approve = newActionToken();
+    const deny = newActionToken();
     const approval = await this.prisma.$transaction(async (tx) => {
       const created = await tx.approval.create({
         data: {
@@ -185,9 +191,16 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
           status: "PENDING",
           createdAt: now,
           expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
+          approveTokenHash: approve.hash,
+          denyTokenHash: deny.hash,
         },
       });
-      await this.notify(created, itemTitles, paths.length, consequence, tx);
+      await this.notify(
+        created,
+        { titles: itemTitles, count: paths.length, consequence },
+        { approve: approve.token, deny: deny.token },
+        tx,
+      );
       return created;
     });
     void this.realtime.approvalChanged(userId, "approval.created", {
@@ -249,15 +262,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     if (!existing) throw new NotFoundException("Approval not found");
     const { count } = await this.prisma.approval.updateMany({
       where: { id, userId, status: "PENDING", expiresAt: { gt: now } },
-      data:
-        status === "APPROVED"
-          ? {
-              status,
-              decidedAt: now,
-              // From now on the agent has the full time to retry.
-              expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
-            }
-          : { status, decidedAt: now },
+      data: decision(status, now, "browser"),
     });
     if (count !== 1) {
       throw new ConflictException(
@@ -269,6 +274,44 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       status,
     });
     return this.get(userId, id);
+  }
+
+  /**
+   * A decision from the ntfy Approve / Deny button: no session, only the
+   * one-time token for exactly this approval and this decision. Every failure
+   * (unknown id, wrong token, already decided, expired) is the same 404, so
+   * the endpoint tells a guesser nothing.
+   */
+  async decideByToken(
+    id: string,
+    status: "APPROVED" | "DENIED",
+    token: string | undefined,
+  ): Promise<void> {
+    const refused = new NotFoundException(
+      "This approval link is not valid (anymore)",
+    );
+    if (!token || token.length > 128) throw refused;
+    const now = this.now();
+    const row = await this.prisma.approval.findUnique({ where: { id } });
+    const stored =
+      status === "APPROVED" ? row?.approveTokenHash : row?.denyTokenHash;
+    if (!row || !stored || !sameHash(stored, tokenHash(token))) throw refused;
+    const { count } = await this.prisma.approval.updateMany({
+      where: {
+        id,
+        status: "PENDING",
+        expiresAt: { gt: now },
+        ...(status === "APPROVED"
+          ? { approveTokenHash: stored }
+          : { denyTokenHash: stored }),
+      },
+      data: decision(status, now, "phone"),
+    });
+    if (count !== 1) throw refused;
+    void this.realtime.approvalChanged(row.userId, "approval.decided", {
+      approvalId: id,
+      status,
+    });
   }
 
   async list(userId: string): Promise<{ items: ApprovalView[] }> {
@@ -323,15 +366,14 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
 
   private async notify(
     approval: Approval,
-    itemTitles: string[],
-    itemCount: number,
-    consequence: string | undefined,
+    items: { titles: string[]; count: number; consequence?: string },
+    tokens: { approve: string; deny: string },
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const url = this.pageUrl(approval.id);
     const what =
-      describeItems(itemTitles, itemCount) +
-      (consequence ? ` (${consequence})` : "");
+      describeItems(items.titles, items.count) +
+      (items.consequence ? ` (${items.consequence})` : "");
     await this.outbox.enqueueCommand(
       SEND_NOTIFICATION_COMMAND,
       {
@@ -346,11 +388,50 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         data: { approvalId: approval.id, url },
         channelOverrides: {
           browser: { url: new URL(url).pathname },
-          ntfy: { click: url, tags: ["robot"] },
+          // Approve / Deny right from the phone; nexus-notifications publishes
+          // these to ntfy but never stores them.
+          ntfy: {
+            click: url,
+            tags: ["robot"],
+            actions: [
+              this.phoneAction(
+                "Approve",
+                approval.id,
+                "approve",
+                tokens.approve,
+              ),
+              this.phoneAction("Deny", approval.id, "deny", tokens.deny),
+              { action: "view", label: "Show details", url },
+            ],
+          },
         },
       },
       { tx },
     );
+  }
+
+  /** The public endpoint an ntfy button POSTs to, with its one-time token. */
+  actionUrl(id: string, decision: "approve" | "deny"): string {
+    return new URL(
+      `/api/mcp/approval-actions/${id}/${decision}`,
+      this.config.apiBaseUrl,
+    ).href;
+  }
+
+  private phoneAction(
+    label: string,
+    id: string,
+    decision: "approve" | "deny",
+    token: string,
+  ) {
+    return {
+      action: "http",
+      label,
+      url: this.actionUrl(id, decision),
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      clear: true,
+    };
   }
 
   private toView(row: Approval): ApprovalView {
@@ -388,8 +469,44 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
       decidedAt: row.decidedAt?.toISOString() ?? null,
+      decidedVia: row.decidedVia as "browser" | "phone" | null,
     };
   }
+}
+
+/** The update for a decision: one-time phone tokens die with it. */
+function decision(
+  status: "APPROVED" | "DENIED",
+  now: Date,
+  via: "browser" | "phone",
+): Prisma.ApprovalUpdateManyMutationInput {
+  return {
+    status,
+    decidedAt: now,
+    decidedVia: via,
+    approveTokenHash: null,
+    denyTokenHash: null,
+    // Approved: from now on the agent has the full time to retry.
+    ...(status === "APPROVED"
+      ? { expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS) }
+      : {}),
+  };
+}
+
+/** A one-time action token (256 bit) and the hash that is stored instead of it. */
+export function newActionToken(): { token: string; hash: string } {
+  const token = randomBytes(32).toString("base64url");
+  return { token, hash: tokenHash(token) };
+}
+
+function tokenHash(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function sameHash(a: string, b: string): boolean {
+  const left = Buffer.from(a, "hex");
+  const right = Buffer.from(b, "hex");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 /** The read route of every item a call affects: one, or one per element of a list preview. */

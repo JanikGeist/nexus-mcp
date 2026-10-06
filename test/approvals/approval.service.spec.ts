@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import type { OutboxService } from "@janikgeist/nexus-messaging";
@@ -43,6 +44,9 @@ const row = (over: Record<string, unknown> = {}) => ({
   decidedAt: null,
   usedAt: null,
   previewPaths: null,
+  approveTokenHash: null,
+  denyTokenHash: null,
+  decidedVia: null,
   ...over,
 });
 
@@ -89,6 +93,8 @@ describe("ApprovalService", () => {
           status: "PENDING",
           createdAt: NOW,
           expiresAt: new Date(NOW.getTime() + APPROVAL_TTL_MS),
+          approveTokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          denyTokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
         },
       });
       const [, data, options] = outbox.enqueueCommand.mock.calls[0]!;
@@ -143,6 +149,51 @@ describe("ApprovalService", () => {
       expect((command as { message: { body: string } }).message.body).toContain(
         'wants to run todos.delete_many on 3 items: "A", "B" and 1 more.',
       );
+    });
+
+    it("stores only token hashes and sends the tokens once, as ntfy buttons", async () => {
+      prisma.approval.count.mockResolvedValue(0);
+      prisma.approval.create.mockResolvedValue(row() as never);
+      await service.create("sub-1", CLAUDE, tool, { id: TODO }, ["Buy milk"]);
+
+      const data = prisma.approval.create.mock.calls[0]![0].data;
+      const [, command] = outbox.enqueueCommand.mock.calls[0]!;
+      const ntfy = (
+        command as {
+          channelOverrides: {
+            ntfy: {
+              actions: Array<{
+                label: string;
+                url: string;
+                headers?: { Authorization: string };
+              }>;
+            };
+          };
+        }
+      ).channelOverrides.ntfy;
+      expect(ntfy.actions.map((a) => a.label)).toEqual([
+        "Approve",
+        "Deny",
+        "Show details",
+      ]);
+      const [approveAction, denyAction, view] = ntfy.actions;
+      expect(approveAction!.url).toBe(
+        `https://nexus.test/api/mcp/approval-actions/${APPROVAL}/approve`,
+      );
+      expect(denyAction!.url).toBe(
+        `https://nexus.test/api/mcp/approval-actions/${APPROVAL}/deny`,
+      );
+      expect(view!.url).toBe(`https://nexus.test/ai/approvals/${APPROVAL}`);
+      const token = (action: typeof approveAction) =>
+        action!.headers!.Authorization.replace(/^Bearer /, "");
+      expect(data.approveTokenHash).toBe(
+        createHash("sha256").update(token(approveAction)).digest("hex"),
+      );
+      expect(data.denyTokenHash).toBe(
+        createHash("sha256").update(token(denyAction)).digest("hex"),
+      );
+      expect(JSON.stringify(data)).not.toContain(token(approveAction));
+      expect(approveAction!.url).not.toContain(token(approveAction));
     });
 
     it("adds the consequence to the notification", async () => {
@@ -280,6 +331,9 @@ describe("ApprovalService", () => {
         data: {
           status: "APPROVED",
           decidedAt: NOW,
+          decidedVia: "browser",
+          approveTokenHash: null,
+          denyTokenHash: null,
           expiresAt: new Date(NOW.getTime() + APPROVAL_TTL_MS),
         },
       });
