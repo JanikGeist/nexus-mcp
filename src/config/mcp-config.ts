@@ -17,6 +17,30 @@ export interface McpConfig {
   rejectedClientIds: Set<string>;
   /** Authenticated MCP requests per (user, client) and minute. */
   rateLimitPerMinute: number;
+  /** Services whose `@McpTool` operations become tools (empty = only nexus.whoami). */
+  specSources: SpecSource[];
+  /** Public base URL of the platform: tool calls go through Traefik like any client's. */
+  apiBaseUrl: URL;
+  /** Keycloak token endpoint for the token exchange (public issuer host, so `iss` matches). */
+  tokenEndpoint: URL;
+  /** nexus-mcp's own Keycloak client (client_id = the MCP URI), the requester in the exchange. */
+  clientId: string;
+  clientSecret: string;
+  /** Audience of exchanged tokens; only oauth2-proxy-bearer accepts it. */
+  apiAudience: string;
+  /** How often the services' OpenAPI documents are reloaded. */
+  specRefreshMs: number;
+  /** Token exchanges per user and minute (cache misses only). */
+  exchangesPerMinute: number;
+}
+
+/** A service that contributes tools: `name` is the tool-name and scope prefix. */
+export interface SpecSource {
+  name: string;
+  /** Where nexus-mcp fetches `/openapi.json` (Docker network). */
+  specUrl: URL;
+  /** Public path prefix Traefik routes to the service, e.g. `/api/todos`. */
+  basePath: string;
 }
 
 /** The only scope nexus-mcp asks for in TKT-70 (consent text "Read your Nexus data"). */
@@ -67,7 +91,41 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     if (url) allowedOrigins.add(url.origin);
   }
 
-  if (problems.length > 0 || !canonicalUri || !jwksUrl) {
+  const specSources = parseSpecSources(env["MCP_SPEC_SOURCES"], problems);
+  const apiBaseUrl = parseUrl(
+    env["MCP_API_BASE_URL"],
+    "MCP_API_BASE_URL",
+    problems,
+  );
+  if (apiBaseUrl && apiBaseUrl.pathname !== "/") {
+    problems.push("MCP_API_BASE_URL must be an origin without a path");
+  }
+  const tokenEndpoint = parseUrl(
+    env["KEYCLOAK_TOKEN_URL"] || `${issuer}/protocol/openid-connect/token`,
+    "KEYCLOAK_TOKEN_URL",
+    problems,
+  );
+  const clientSecret = env["MCP_CLIENT_SECRET"] ?? "";
+  if (specSources.length > 0 && !clientSecret) {
+    problems.push("MCP_CLIENT_SECRET is required when MCP_SPEC_SOURCES is set");
+  }
+  const specRefreshSeconds = Number(env["MCP_SPEC_REFRESH_SECONDS"] ?? "300");
+  const exchangesPerMinute = Number(env["MCP_EXCHANGES_PER_MINUTE"] ?? "60");
+  for (const [name, value] of [
+    ["MCP_SPEC_REFRESH_SECONDS", specRefreshSeconds],
+    ["MCP_EXCHANGES_PER_MINUTE", exchangesPerMinute],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 1)
+      problems.push(`${name} must be a positive integer`);
+  }
+
+  if (
+    problems.length > 0 ||
+    !canonicalUri ||
+    !jwksUrl ||
+    !apiBaseUrl ||
+    !tokenEndpoint
+  ) {
     throw new McpConfigError(problems);
   }
 
@@ -82,7 +140,46 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
       ...list(env["MCP_REJECTED_CLIENT_IDS"]),
     ]),
     rateLimitPerMinute,
+    specSources,
+    apiBaseUrl,
+    tokenEndpoint,
+    clientId: env["MCP_CLIENT_ID"] || canonicalUri.href,
+    clientSecret,
+    apiAudience: env["MCP_API_AUDIENCE"] || "nexus-api",
+    specRefreshMs: specRefreshSeconds * 1000,
+    exchangesPerMinute,
   };
+}
+
+/**
+ * `todos=http://nexus-todos:3000/openapi.json,meals=…` → sources. The public
+ * base path is `/api/<name>`, or `name=url@/api/path` to override it.
+ */
+function parseSpecSources(
+  value: string | undefined,
+  problems: string[],
+): SpecSource[] {
+  const sources: SpecSource[] = [];
+  for (const entry of list(value)) {
+    const match =
+      /^([a-z][a-z0-9_]{0,31})=([^@\s]+)(?:@(\/[a-z0-9/_-]*[a-z0-9_-]))?$/.exec(
+        entry,
+      );
+    const specUrl = match
+      ? parseUrl(match[2], "MCP_SPEC_SOURCES", problems)
+      : undefined;
+    if (!match || !specUrl) {
+      problems.push(
+        `MCP_SPEC_SOURCES entry "${entry}" must look like name=http://service/openapi.json[@/api/path]`,
+      );
+      continue;
+    }
+    const name = match[1] as string;
+    if (sources.some((s) => s.name === name))
+      problems.push(`MCP_SPEC_SOURCES names "${name}" twice`);
+    sources.push({ name, specUrl, basePath: match[3] ?? `/api/${name}` });
+  }
+  return sources;
 }
 
 /** `https://mcp.example/mcp` → `https://mcp.example/.well-known/oauth-protected-resource/mcp` (RFC 9728 §3.1). */

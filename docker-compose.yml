@@ -11,6 +11,12 @@ services:
       - .env
       - path: .env.local
         required: false
+    # The token endpoint and the API are called on their public hosts (issuer
+    # must match; Traefik sets the identity headers). Resolve them to the
+    # host's Traefik, like oauth2-proxy does for Keycloak.
+    extra_hosts:
+      - "${MCP_KEYCLOAK_HOST:-keycloak.localhost}:host-gateway"
+      - "${MCP_API_HOST:-nexus.localhost}:host-gateway"
     networks:
       - nexus-net
     logging:

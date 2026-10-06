@@ -12,6 +12,8 @@ import { originGuard } from "../http/origin-guard";
 import { protectedResourceMetadata } from "../http/protected-resource-metadata";
 import { RateLimiter, rateLimit } from "../http/rate-limit";
 import { buildMcpServer } from "./mcp-server";
+import { ToolRegistry } from "../tools/tool-registry";
+import { ApiToolRunner } from "../tools/api-tool-runner";
 
 /** The MCP endpoint's path: the canonical URI is `https://mcp.<domain>/mcp`. */
 export const MCP_PATH = "/mcp";
@@ -31,9 +33,14 @@ export function mountMcp(app: INestApplication): void {
 
   // Default response mode ("auto"): plain JSON unless a tool emits something
   // before its result, then SSE (Traefik's router has a flushInterval for that).
-  const handler = createMcpHandler(buildMcpServer, {
-    onerror: (err) => logger.warn(`MCP request rejected: ${err.message}`),
-  });
+  const registry = app.get(ToolRegistry);
+  const runner = app.get(ApiToolRunner);
+  const handler = createMcpHandler(
+    () => buildMcpServer(registry.tools(), runner),
+    {
+      onerror: (err) => logger.warn(`MCP request rejected: ${err.message}`),
+    },
+  );
   const serve = toNodeHandler(handler, {
     onerror: (err) => logger.error(`MCP handler failed: ${err.message}`),
   });

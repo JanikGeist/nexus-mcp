@@ -13,6 +13,9 @@ import {
   remoteSigningKeys,
 } from "./auth/token-verifier";
 import { ConnectionsService } from "./connections/connections.service";
+import { TokenExchanger } from "./auth/token-exchange";
+import { ToolRegistry } from "./tools/tool-registry";
+import { ApiToolRunner } from "./tools/api-tool-runner";
 import { HealthController } from "./health/health.controller";
 import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
 
@@ -37,6 +40,9 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
       useFactory: (config: McpConfig) => remoteSigningKeys(config),
     },
     TokenVerifier,
+    TokenExchanger,
+    ToolRegistry,
+    ApiToolRunner,
     ConnectionsService,
     UserCleanupConsumer,
   ],
