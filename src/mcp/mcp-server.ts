@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { identityOf } from "../auth/token-verifier";
 import { READ_SCOPE } from "../config/mcp-config";
+import type { AuthInfo, CallToolResult } from "@modelcontextprotocol/server";
 import type { ApiToolRunner } from "../tools/api-tool-runner";
 import type { ApiTool } from "../tools/openapi-tools";
 
@@ -16,10 +17,27 @@ export const SERVER_INFO = { name: "nexus-of-constructs", version: "1.0.0" };
  * verified token passed through as `authInfo`. `apiTools` are the services'
  * `@McpTool` operations as currently loaded by the ToolRegistry.
  */
+/** Why a tool call is refused (risk notice, unconfirmed or disconnected connection); `undefined` = go ahead. */
+export type AccessCheck = (
+  auth: AuthInfo | undefined,
+) => Promise<string | undefined>;
+
 export function buildMcpServer(
   apiTools: ApiTool[] = [],
   runner?: ApiToolRunner,
+  access?: AccessCheck,
 ): McpServer {
+  // Every tool, whoami included, runs only for an accepted, confirmed and
+  // not disconnected connection. Without a check (unit tests) nothing is refused.
+  const refusal = async (
+    auth: AuthInfo | undefined,
+  ): Promise<CallToolResult | undefined> => {
+    const denial = access ? await access(auth) : undefined;
+    return denial === undefined
+      ? undefined
+      : { isError: true, content: [{ type: "text", text: denial }] };
+  };
+
   const server = new McpServer(SERVER_INFO, {
     instructions:
       "Tools for the signed-in user's own data on Nexus of Constructs. Every tool acts as that user only.",
@@ -37,6 +55,8 @@ export function buildMcpServer(
       },
     },
     async (ctx) => {
+      const refused = await refusal(ctx.http?.authInfo);
+      if (refused) return refused;
       const { userId, username } = identityOf(ctx.http?.authInfo);
       return {
         content: [
@@ -67,7 +87,9 @@ export function buildMcpServer(
           },
           ...(needsGrant ? { scopeChallenge: scopeChallenge(tool.scope) } : {}),
         },
-        (args, ctx) => runner.run(tool, args, ctx.http?.authInfo),
+        async (args, ctx) =>
+          (await refusal(ctx.http?.authInfo)) ??
+          runner.run(tool, args, ctx.http?.authInfo),
       );
     }
   }

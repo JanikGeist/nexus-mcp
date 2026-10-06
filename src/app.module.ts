@@ -2,7 +2,9 @@ import { Module } from "@nestjs/common";
 import {
   MessagingModule,
   prismaIdempotencyStore,
+  prismaOutboxStore,
 } from "@janikgeist/nexus-messaging";
+import type { Prisma } from "@prisma/client";
 import { ConfigModule, MCP_CONFIG } from "./config/config.module";
 import type { McpConfig } from "./config/mcp-config";
 import { PrismaModule } from "./prisma/prisma.module";
@@ -13,6 +15,10 @@ import {
   remoteSigningKeys,
 } from "./auth/token-verifier";
 import { ConnectionsService } from "./connections/connections.service";
+import { AcknowledgmentService } from "./connections/acknowledgment.service";
+import { AccessService } from "./connections/access.service";
+import { PageController } from "./page/page.controller";
+import { PageRequestGuard } from "./page/page-request.guard";
 import { TokenExchanger } from "./auth/token-exchange";
 import { ToolRegistry } from "./tools/tool-registry";
 import { ApiToolRunner } from "./tools/api-tool-runner";
@@ -25,6 +31,14 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     PrismaModule,
     MessagingModule.forRoot({
       serviceName: "mcp",
+      // Notifications about new connections are written with the connection.
+      outbox: {
+        inject: [PrismaService],
+        useFactory: (prisma: PrismaService) =>
+          prismaOutboxStore<Prisma.TransactionClient>(
+            (tx) => (tx ?? prisma).outboxMessage,
+          ),
+      },
       idempotency: {
         inject: [PrismaService],
         useFactory: (prisma: PrismaService) =>
@@ -32,7 +46,7 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
       },
     }),
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, PageController],
   providers: [
     {
       provide: SIGNING_KEYS,
@@ -44,6 +58,9 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     ToolRegistry,
     ApiToolRunner,
     ConnectionsService,
+    AcknowledgmentService,
+    AccessService,
+    PageRequestGuard,
     UserCleanupConsumer,
   ],
 })

@@ -1,6 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
 import { Logger } from "@nestjs/common";
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createMcpHandler, type AuthInfo } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import type { Express, RequestHandler } from "express";
 import { MCP_CONFIG } from "../config/config.module";
@@ -14,6 +14,7 @@ import { RateLimiter, rateLimit } from "../http/rate-limit";
 import { buildMcpServer } from "./mcp-server";
 import { ToolRegistry } from "../tools/tool-registry";
 import { ApiToolRunner } from "../tools/api-tool-runner";
+import { AccessService } from "../connections/access.service";
 
 /** The MCP endpoint's path: the canonical URI is `https://mcp.<domain>/mcp`. */
 export const MCP_PATH = "/mcp";
@@ -35,8 +36,13 @@ export function mountMcp(app: INestApplication): void {
   // before its result, then SSE (Traefik's router has a flushInterval for that).
   const registry = app.get(ToolRegistry);
   const runner = app.get(ApiToolRunner);
+  const accessService = app.get(AccessService);
+  const access = async (auth: AuthInfo | undefined) => {
+    if (!auth) return "The request was not authenticated.";
+    return accessService.denial(identityOf(auth).userId, auth.clientId);
+  };
   const handler = createMcpHandler(
-    () => buildMcpServer(registry.tools(), runner),
+    () => buildMcpServer(registry.tools(), runner, access),
     {
       onerror: (err) => logger.warn(`MCP request rejected: ${err.message}`),
     },

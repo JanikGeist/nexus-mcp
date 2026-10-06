@@ -42,7 +42,11 @@ describe("nexus-mcp HTTP (e2e)", () => {
   });
 
   beforeEach(() => {
-    prisma.connection.upsert.mockReset();
+    prisma.connection.updateMany.mockReset();
+    prisma.connection.updateMany.mockResolvedValue({ count: 1 });
+    prisma.connection.findUnique.mockReset();
+    prisma.riskAcknowledgment.count.mockReset();
+    prisma.userState.findUnique.mockResolvedValue(null);
   });
 
   async function connect(token: string, mode: "legacy" | { pin: string }) {
@@ -220,6 +224,12 @@ describe("nexus-mcp HTTP (e2e)", () => {
   ])(
     "lists and calls nexus.whoami over %s and records the connection",
     async (_label, mode) => {
+      // Accepted notice, confirmed connection.
+      prisma.riskAcknowledgment.count.mockResolvedValue(1);
+      prisma.connection.findUnique.mockResolvedValue({
+        status: "ACTIVE",
+        activatedAt: new Date(),
+      } as never);
       const client = await connect(await realm.sign(), mode);
       try {
         const { tools } = await client.listTools();
@@ -235,13 +245,54 @@ describe("nexus-mcp HTTP (e2e)", () => {
       } finally {
         await client.close();
       }
-      expect(prisma.connection.upsert).toHaveBeenCalledWith(
+      expect(prisma.connection.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: {
-            userId_clientId: { userId: "sub-alice", clientId: CLAUDE_CLIENT },
-          },
+          where: { userId: "sub-alice", clientId: CLAUDE_CLIENT },
         }),
       );
+    },
+  );
+
+  it.each([
+    [
+      "the notice isn't accepted",
+      0,
+      "ACTIVE",
+      /accept the AI connector terms at https:\/\/nexus\.test\/ai/,
+    ],
+    [
+      "the connection is pending",
+      1,
+      "PENDING",
+      /new AI connection: the user has to confirm it/,
+    ],
+    [
+      "the connection is disconnected",
+      1,
+      "BLOCKED",
+      /disconnected by the user/,
+    ],
+  ])(
+    "refuses every tool while %s",
+    async (_label, accepted, status, message) => {
+      prisma.riskAcknowledgment.count.mockResolvedValue(accepted);
+      prisma.connection.findUnique.mockResolvedValue({
+        status,
+        activatedAt: null,
+      } as never);
+      const client = await connect(await realm.sign(), { pin: "2026-07-28" });
+      try {
+        const result = await client.callTool({
+          name: "nexus.whoami",
+          arguments: {},
+        });
+        expect(result.isError).toBe(true);
+        expect((result.content as Array<{ text: string }>)[0]!.text).toMatch(
+          message,
+        );
+      } finally {
+        await client.close();
+      }
     },
   );
 });

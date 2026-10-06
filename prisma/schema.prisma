@@ -19,22 +19,68 @@ model ProcessedMessage {
   @@map("processed_messages")
 }
 
-// One row per (user, AI client) that has called /mcp with a valid token.
-// Written on every authenticated call; the Connected AI page (TKT-75) lists
-// these and adds the pending/blocked states.
+// One row per (user, AI client) that has called /mcp with a valid token. A new
+// one starts PENDING: no tool works until the user confirms it on the Connected
+// AI page (TKT-75), so a look-alike client or a silent reconnect with stored
+// Keycloak consent can't act unnoticed. BLOCKED = disconnected by the user;
+// every token of that client is refused until "Allow again".
 model Connection {
-  id           String   @id @default(uuid()) @db.Char(36)
+  id           String    @id @default(uuid()) @db.Char(36)
   // Keycloak sub of the user the token was issued to.
-  userId       String   @map("user_id") @db.VarChar(64)
+  userId       String    @map("user_id") @db.VarChar(64)
   // The token's azp: for CIMD clients the URL of their metadata document.
-  clientId     String   @map("client_id") @db.VarChar(512)
-  clientName   String?  @map("client_name") @db.VarChar(255)
-  redirectHost String?  @map("redirect_host") @db.VarChar(255)
-  status       String   @default("active") @db.VarChar(16)
-  firstSeen    DateTime @default(now()) @map("first_seen")
-  lastSeen     DateTime @default(now()) @map("last_seen")
+  clientId     String    @map("client_id") @db.VarChar(512)
+  clientName   String?   @map("client_name") @db.VarChar(255)
+  redirectHost String?   @map("redirect_host") @db.VarChar(255)
+  // PENDING | ACTIVE | BLOCKED
+  status       String    @default("PENDING") @db.VarChar(16)
+  // Last confirm / "Allow again"; compared with UserState.blockedSince.
+  activatedAt  DateTime? @map("activated_at")
+  blockedAt    DateTime? @map("blocked_at")
+  firstSeen    DateTime  @default(now()) @map("first_seen")
+  lastSeen     DateTime  @default(now()) @map("last_seen")
 
   @@unique([userId, clientId(length: 191)])
   @@index([userId])
   @@map("connections")
+}
+
+// Per-user switches of the Connected AI page. blockedSince ("Disconnect all")
+// also covers a connection that was active when it was pressed but missed by
+// the bulk update, until that connection is allowed again.
+model UserState {
+  userId       String    @id @map("user_id") @db.VarChar(64)
+  blockedSince DateTime? @map("blocked_since")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@map("user_states")
+}
+
+// Which version of the risk notice a user accepted. No tool works until the
+// current version is accepted.
+model RiskAcknowledgment {
+  id         String   @id @default(uuid()) @db.Char(36)
+  userId     String   @map("user_id") @db.VarChar(64)
+  version    Int
+  acceptedAt DateTime @default(now()) @map("accepted_at")
+
+  @@unique([userId, version])
+  @@map("risk_acknowledgments")
+}
+
+// Messages written in the same transaction as the change that causes them and
+// published to RabbitMQ from here (nexus-messaging outbox).
+model OutboxMessage {
+  id         String    @id @db.Char(36)
+  exchange   String    @db.VarChar(64)
+  routingKey String    @map("routing_key") @db.VarChar(255)
+  payload    Json
+  attempts   Int       @default(0)
+  lastError  String?   @map("last_error") @db.VarChar(1000)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  sentAt     DateTime? @map("sent_at")
+
+  @@index([sentAt, createdAt])
+  @@map("outbox_messages")
 }

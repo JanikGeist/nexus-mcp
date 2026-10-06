@@ -13,6 +13,7 @@ import { SIGNING_KEYS } from "../src/auth/token-verifier";
 import { TokenExchanger } from "../src/auth/token-exchange";
 import { ToolRegistry } from "../src/tools/tool-registry";
 import { ApiToolRunner } from "../src/tools/api-tool-runner";
+import { AccessService } from "../src/connections/access.service";
 import { realmKeys } from "./support/tokens";
 import { todosSpec } from "./fixtures/todos-openapi";
 
@@ -36,6 +37,9 @@ describe("API tools (e2e)", () => {
       .useValue(mockDeep<PrismaService>())
       .overrideProvider(SIGNING_KEYS)
       .useValue(realm.keys)
+      // Notice accepted, connection confirmed: covered in app.e2e and access.service.spec.
+      .overrideProvider(AccessService)
+      .useValue({ denial: async () => undefined })
       .compile();
     app = moduleRef.createNestApplication<NestExpressApplication>();
 
