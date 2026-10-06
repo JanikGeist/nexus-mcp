@@ -6,6 +6,9 @@ interface McpExtension {
   description?: unknown;
   scope?: unknown;
   sensitive?: unknown;
+  /** Optional client hints; the method decides when absent. Never a control. */
+  destructiveHint?: unknown;
+  idempotentHint?: unknown;
 }
 
 interface OpenApiParameter {
@@ -14,6 +17,12 @@ interface OpenApiParameter {
   required?: unknown;
   description?: unknown;
   schema?: Record<string, unknown>;
+}
+
+interface OpenApiRequestBody {
+  $ref?: unknown;
+  required?: unknown;
+  content?: Record<string, { schema?: Record<string, unknown> } | undefined>;
 }
 
 /** JSON Schema of a tool's input. */
@@ -44,14 +53,18 @@ export interface ApiOperation {
   pathTemplate: string;
   pathParams: string[];
   queryParams: string[];
-  /** Scope the exchanged token is requested with. */
+  /** Input properties sent as the JSON request body (top-level fields of the body schema). */
+  bodyParams: string[];
+  /** Scope the exchanged token is requested with, and the one the caller's token must carry. */
   scope: string;
   sensitive: boolean;
+  /** Tool annotations for the client; hints only, never a control. */
+  hints: { destructive: boolean; idempotent: boolean };
   source: string;
 }
 
-/** An operation offered to AI clients as an MCP tool (GET only so far). */
-export type ApiTool = ApiOperation & { method: "GET" };
+/** An operation offered to AI clients as an MCP tool. */
+export type ApiTool = ApiOperation;
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 /** Characters a spec path may contain; `..`, `//`, schemes and query strings are rejected separately. */
@@ -68,8 +81,24 @@ const SCHEMA_KEYWORDS = [
   "maxLength",
 ] as const;
 const PARAM_TYPES = new Set(["string", "number", "integer", "boolean"]);
+/** Extra keywords a body property of type array may carry. */
+const ARRAY_KEYWORDS = ["minItems", "maxItems", "uniqueItems"] as const;
+const COMPONENT_REF = /^#\/components\/schemas\/([A-Za-z0-9_.-]+)$/;
+const PROPERTY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
-/** The tools a service offers: its opted-in GET operations. */
+/** Hints by method when `x-mcp` sets none: creating is additive, overwriting and deleting aren't. */
+const DEFAULT_HINTS: Record<
+  HttpMethod,
+  { destructive: boolean; idempotent: boolean }
+> = {
+  GET: { destructive: false, idempotent: true },
+  POST: { destructive: false, idempotent: false },
+  PUT: { destructive: true, idempotent: true },
+  PATCH: { destructive: true, idempotent: true },
+  DELETE: { destructive: true, idempotent: true },
+};
+
+/** The tools a service offers. */
 export function buildApiTools(
   source: SpecSource,
   document: unknown,
@@ -78,18 +107,22 @@ export function buildApiTools(
   return toolsOf(buildApiOperations(source, document, problems), problems);
 }
 
-/** The subset of operations nexus-mcp lists as tools; the rest is reported. */
+/**
+ * The subset of operations nexus-mcp lists as tools; the rest is reported.
+ * Sensitive operations and DELETE wait for the approval flow (TKT-76).
+ */
 export function toolsOf(
   operations: ApiOperation[],
   problems: string[],
 ): ApiTool[] {
   const tools: ApiTool[] = [];
   for (const operation of operations) {
-    if (operation.method === "GET") tools.push(operation as ApiTool);
-    else
-      problems.push(
-        `${operation.source}: ${operation.method} ${operation.pathTemplate} skipped: only GET operations are tools so far`,
-      );
+    const where = `${operation.source}: ${operation.method} ${operation.pathTemplate} skipped`;
+    if (operation.sensitive)
+      problems.push(`${where}: sensitive operations need approvals (TKT-76)`);
+    else if (operation.method === "DELETE")
+      problems.push(`${where}: DELETE operations need approvals (TKT-76)`);
+    else tools.push(operation);
   }
   return tools;
 }
@@ -98,9 +131,11 @@ export function toolsOf(
  * Builds the operations a service opted in from its OpenAPI document. Only
  * operations marked with `x-mcp` qualify; everything doubtful is skipped and
  * reported in `problems` (a broken service spec must never widen what an AI
- * client can reach). GET defaults to `nexus:read`; other methods need their own
- * `<source>:*` scope. The spec's `servers` is ignored: the public base path
- * comes from nexus-mcp's own config.
+ * client can reach). GET defaults to `nexus:read`; other methods must name
+ * their own `<source>:*` scope (by convention `<source>:write`), and a GET may
+ * only name a stricter one. The spec's `servers` is ignored: the public base
+ * path comes from nexus-mcp's own config. A JSON request body's top-level
+ * fields become tool input next to the path and query parameters.
  */
 export function buildApiOperations(
   source: SpecSource,
@@ -121,6 +156,7 @@ export function buildApiOperations(
       const operation = value as {
         "x-mcp"?: McpExtension;
         parameters?: OpenApiParameter[];
+        requestBody?: OpenApiRequestBody;
       };
       const extension = operation?.["x-mcp"];
       if (!extension) continue;
@@ -170,21 +206,43 @@ export function buildApiOperations(
         skip(input.error);
         continue;
       }
+      const body = addBody(input.schema, operation.requestBody, document);
+      if ("error" in body) {
+        skip(body.error);
+        continue;
+      }
+      if (method === "get" && body.bodyParams.length > 0) {
+        skip("a GET operation with a request body");
+        continue;
+      }
       const name = `${source.name}.${extension.name}`;
       if (tools.some((t) => t.name === name)) {
         skip(`duplicate tool name ${name}`);
         continue;
       }
+      const httpMethod = method.toUpperCase() as HttpMethod;
+      const defaults = DEFAULT_HINTS[httpMethod];
       tools.push({
         name,
         description: extension.description.trim(),
         inputSchema: input.schema,
-        method: method.toUpperCase() as HttpMethod,
+        method: httpMethod,
         pathTemplate: `${source.basePath}${path === "/" ? "" : path}`,
         pathParams: input.pathParams,
         queryParams: input.queryParams,
+        bodyParams: body.bodyParams,
         scope,
         sensitive: extension.sensitive === true,
+        hints: {
+          destructive:
+            typeof extension.destructiveHint === "boolean"
+              ? extension.destructiveHint
+              : defaults.destructive,
+          idempotent:
+            typeof extension.idempotentHint === "boolean"
+              ? extension.idempotentHint
+              : defaults.idempotent,
+        },
         source: source.name,
       });
     }
@@ -212,10 +270,7 @@ function buildInput(
 
   for (const param of parameters) {
     if (param.in !== "path" && param.in !== "query") continue; // headers and cookies are never model input
-    if (
-      typeof param.name !== "string" ||
-      !/^[A-Za-z][A-Za-z0-9_]*$/.test(param.name)
-    ) {
+    if (typeof param.name !== "string" || !PROPERTY_NAME.test(param.name)) {
       return { error: "parameter with an invalid name" };
     }
     const property = copySchema(param.schema);
@@ -250,6 +305,93 @@ function buildInput(
   if (missing.length > 0)
     return { error: `path parameter ${missing.join(", ")} is not described` };
   return { schema, pathParams, queryParams };
+}
+
+/**
+ * Adds the fields of a JSON request body to the tool input. The body must be
+ * an object schema, inline or a `#/components/schemas/...` reference (resolved
+ * once, no nesting); its fields may be scalars, arrays of scalars or nullable
+ * scalars. Anything else skips the operation.
+ */
+function addBody(
+  schema: ToolInputSchema,
+  requestBody: OpenApiRequestBody | undefined,
+  document: unknown,
+): { bodyParams: string[] } | { error: string } {
+  if (requestBody === undefined) return { bodyParams: [] };
+  if (requestBody.$ref !== undefined)
+    return { error: "request body references are not supported" };
+  const content = requestBody.content ?? {};
+  const json = content["application/json"];
+  if (!json || Object.keys(content).length !== 1)
+    return { error: "the request body is not plain application/json" };
+
+  let body = json.schema;
+  if (typeof body?.["$ref"] === "string") {
+    const component = COMPONENT_REF.exec(body["$ref"])?.[1];
+    const components = (
+      document as {
+        components?: { schemas?: Record<string, Record<string, unknown>> };
+      }
+    )?.components?.schemas;
+    body = component ? components?.[component] : undefined;
+    if (!body)
+      return {
+        error: `request body schema ${String(json.schema?.["$ref"])} not found`,
+      };
+  }
+  const properties = body?.["properties"];
+  if (
+    body?.["type"] !== "object" ||
+    !properties ||
+    typeof properties !== "object"
+  ) {
+    return { error: "the request body is not an object schema" };
+  }
+
+  const bodyParams: string[] = [];
+  const required = Array.isArray(body["required"]) ? body["required"] : [];
+  for (const [name, value] of Object.entries(
+    properties as Record<string, Record<string, unknown>>,
+  )) {
+    if (!PROPERTY_NAME.test(name))
+      return { error: "body field with an invalid name" };
+    if (name in schema.properties)
+      return { error: `body field ${name} clashes with a parameter` };
+    const property = copyBodySchema(value);
+    if (!property)
+      return { error: `body field ${name} has an unsupported schema` };
+    schema.properties[name] = property;
+    if (required.includes(name)) schema.required.push(name);
+    bodyParams.push(name);
+  }
+  return { bodyParams };
+}
+
+function copyBodySchema(
+  schema: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (schema?.["type"] === "array") {
+    const items = copySchema(schema["items"] as Record<string, unknown>);
+    if (!items) return undefined;
+    const copy: Record<string, unknown> = { type: "array", items };
+    for (const keyword of ARRAY_KEYWORDS) {
+      if (schema[keyword] !== undefined) copy[keyword] = schema[keyword];
+    }
+    if (typeof schema["description"] === "string")
+      copy["description"] = schema["description"];
+    return copy;
+  }
+  const copy = copySchema(schema);
+  if (!copy) return undefined;
+  if (typeof schema?.["description"] === "string")
+    copy["description"] = schema["description"];
+  // OpenAPI 3.0 `nullable` → JSON Schema; null is how a PATCH clears a field.
+  if (schema?.["nullable"] === true) {
+    copy["type"] = [copy["type"], "null"];
+    if (Array.isArray(copy["enum"])) copy["enum"] = [...copy["enum"], null];
+  }
+  return copy;
 }
 
 function copySchema(

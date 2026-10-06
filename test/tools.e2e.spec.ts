@@ -23,6 +23,8 @@ describe("API tools (e2e)", () => {
   let realm: Awaited<ReturnType<typeof realmKeys>>;
   let baseUrl: string;
   const apiCalls: string[] = [];
+  const exchangedScopes: string[] = [];
+  const responses: Response[] = [];
 
   beforeAll(async () => {
     process.env["MCP_SPEC_SOURCES"] =
@@ -42,6 +44,7 @@ describe("API tools (e2e)", () => {
       new Response(JSON.stringify(todosSpec()));
     app.get(TokenExchanger).fetchFn = async (_url, init) => {
       const body = Object.fromEntries(init!.body as URLSearchParams);
+      exchangedScopes.push(body["scope"]!);
       const token = await new SignJWT({
         aud: "nexus-api",
         scope: `openid ${body["scope"]}`,
@@ -55,7 +58,7 @@ describe("API tools (e2e)", () => {
     };
     app.get(ApiToolRunner).fetchFn = async (url, init) => {
       apiCalls.push(
-        `${String(url)} ${(init!.headers as Record<string, string>)["authorization"]?.slice(0, 12)}`,
+        `${init!.method} ${String(url)} ${(init!.headers as Record<string, string>)["authorization"]?.slice(0, 12)}${init!.body ? ` ${String(init!.body)}` : ""}`,
       );
       return new Response(
         JSON.stringify([{ id: ID, title: "Buy milk", status: "OPEN" }]),
@@ -75,10 +78,13 @@ describe("API tools (e2e)", () => {
 
   beforeEach(() => {
     apiCalls.length = 0;
+    exchangedScopes.length = 0;
+    responses.length = 0;
   });
 
   async function connect(
     mode: "legacy" | { pin: string } = { pin: "2026-07-28" },
+    scope = "openid nexus:read",
   ) {
     const client = new Client(
       { name: "e2e", version: "1.0.0" },
@@ -87,28 +93,50 @@ describe("API tools (e2e)", () => {
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`), {
         requestInit: {
-          headers: { Authorization: `Bearer ${await realm.sign()}` },
+          headers: { Authorization: `Bearer ${await realm.sign({ scope })}` },
+        },
+        fetch: async (input, init) => {
+          const response = await fetch(input, init);
+          responses.push(response.clone());
+          return response;
         },
       }),
     );
     return client;
   }
 
-  it("lists whoami and the services' @McpTool GET operations only", async () => {
+  it("lists whoami and the services' @McpTool operations, write tools included", async () => {
     const client = await connect();
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
         "nexus.whoami",
+        "todos.complete",
+        "todos.create",
         "todos.get",
         "todos.labels",
         "todos.list",
+        "todos.update",
       ]);
       const list = tools.find((t) => t.name === "todos.list")!;
       expect(list.annotations).toMatchObject({
         readOnlyHint: true,
         openWorldHint: false,
       });
+      expect(list.description).not.toMatch(/permission/);
+      const create = tools.find((t) => t.name === "todos.create")!;
+      expect(create.description).toBe(
+        "Creates a todo. Requires the permission todos:write; the user is asked to grant it on first use.",
+      );
+      expect(create.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      });
+      expect(
+        tools.find((t) => t.name === "todos.update")!.annotations,
+      ).toMatchObject({ destructiveHint: true, idempotentHint: true });
       expect(list.inputSchema).toMatchObject({
         type: "object",
         additionalProperties: false,
@@ -135,7 +163,7 @@ describe("API tools (e2e)", () => {
           "Buy milk",
         );
         expect(apiCalls).toEqual([
-          "https://nexus.test/api/todos?day=2026-10-04&status=OPEN Bearer eyJhb",
+          "GET https://nexus.test/api/todos?day=2026-10-04&status=OPEN Bearer eyJhb",
         ]);
       } finally {
         await client.close();
@@ -163,4 +191,76 @@ describe("API tools (e2e)", () => {
       }
     },
   );
+
+  describe("step-up for write tools", () => {
+    const create = {
+      name: "todos.create",
+      arguments: { title: "Call the landlord", dueDate: "2026-10-06" },
+    };
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "answers a read-only token with a 403 scope challenge over %s, before any exchange or API call",
+      async (_label, mode) => {
+        const client = await connect(mode);
+        try {
+          await expect(client.callTool(create)).rejects.toThrow();
+          const challenge = responses.at(-1)!;
+          expect(challenge.status).toBe(403);
+          expect(challenge.headers.get("www-authenticate")).toBe(
+            'Bearer error="insufficient_scope", error_description="This action needs the permission todos:write", ' +
+              'scope="todos:write nexus:read", ' +
+              'resource_metadata="https://mcp.nexus.test/.well-known/oauth-protected-resource/mcp"',
+          );
+          expect(exchangedScopes).toEqual([]);
+          expect(apiCalls).toEqual([]);
+        } finally {
+          await client.close();
+        }
+      },
+    );
+
+    it("creates the todo once the token carries todos:write, with a token of only that scope", async () => {
+      const client = await connect(
+        { pin: "2026-07-28" },
+        "openid nexus:read todos:write",
+      );
+      try {
+        const result = await client.callTool(create);
+        expect(result.isError).toBeFalsy();
+        expect(exchangedScopes).toEqual(["todos:write"]);
+        expect(apiCalls).toEqual([
+          'POST https://nexus.test/api/todos Bearer eyJhb {"title":"Call the landlord","dueDate":"2026-10-06"}',
+        ]);
+
+        // Reading still works with the same token, with a read-only exchanged token
+        // (cached from earlier tests, so possibly no new exchange).
+        const read = await client.callTool({
+          name: "todos.list",
+          arguments: {},
+        });
+        expect(read.isError).toBeFalsy();
+        expect(exchangedScopes.slice(1)).not.toContain("todos:write");
+      } finally {
+        await client.close();
+      }
+    });
+
+    it("never asks for todos:write on a read tool", async () => {
+      const client = await connect();
+      try {
+        const result = await client.callTool({
+          name: "todos.list",
+          arguments: {},
+        });
+        expect(result.isError).toBeFalsy();
+        expect(exchangedScopes).not.toContain("todos:write");
+        expect(responses.every((r) => r.status !== 403)).toBe(true);
+      } finally {
+        await client.close();
+      }
+    });
+  });
 });

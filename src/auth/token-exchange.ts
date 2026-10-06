@@ -14,7 +14,7 @@ const EXPIRY_MARGIN_MS = 30_000;
 /** The user (or their settings) hasn't granted the scope a tool needs. */
 export class ScopeNotGrantedError extends Error {
   constructor(readonly scope: string) {
-    super(`this connection has not been granted ${scope}`);
+    super(`Permission '${scope}' is missing for this connection`);
   }
 }
 
