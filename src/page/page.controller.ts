@@ -27,6 +27,7 @@ import {
 import { ConnectionsService } from "../connections/connections.service";
 import { AcknowledgmentService } from "../connections/acknowledgment.service";
 import { ActivityService } from "../connections/activity.service";
+import { ApprovalService } from "../approvals/approval.service";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig } from "../config/mcp-config";
 import { PageRequestGuard } from "./page-request.guard";
@@ -34,6 +35,9 @@ import {
   AcceptNoticeDto,
   AcknowledgmentDoc,
   ActivityPageDoc,
+  ApprovalListDoc,
+  ApprovalViewDoc,
+  DecideApprovalDto,
   BlockAllResultDoc,
   ConnectionListDoc,
   ConnectionViewDoc,
@@ -56,6 +60,7 @@ export class PageController {
     private readonly connections: ConnectionsService,
     private readonly acknowledgments: AcknowledgmentService,
     private readonly activity: ActivityService,
+    private readonly approvals: ApprovalService,
     @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
 
@@ -126,6 +131,44 @@ export class PageController {
     @Query() query: QueryActivityDto,
   ) {
     return this.activity.list(identity.userId, query);
+  }
+
+  @Get("approvals")
+  @ApiOperation({
+    summary: "The caller's AI actions waiting for approval, newest first",
+  })
+  @ApiOkResponse({ type: ApprovalListDoc })
+  listApprovals(@CurrentIdentity() identity: Identity) {
+    return this.approvals.list(identity.userId);
+  }
+
+  @Get("approvals/:id")
+  @ApiOperation({ summary: "One of the caller's approvals, in any state" })
+  @ApiOkResponse({ type: ApprovalViewDoc })
+  @ApiNotFoundResponse()
+  getApproval(
+    @CurrentIdentity() identity: Identity,
+    @Param("id", new ParseUUIDPipe()) id: string,
+  ) {
+    return this.approvals.get(identity.userId, id);
+  }
+
+  @Patch("approvals/:id")
+  @ApiOperation({
+    summary:
+      "Approve or deny a waiting AI action (the browser session only; never the agent)",
+  })
+  @ApiOkResponse({ type: ApprovalViewDoc })
+  @ApiNotFoundResponse()
+  @ApiConflictResponse({
+    description: "Already decided, expired or cancelled",
+  })
+  decideApproval(
+    @CurrentIdentity() identity: Identity,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() dto: DecideApprovalDto,
+  ) {
+    return this.approvals.decide(identity.userId, id, dto.status);
   }
 
   @Post("connections/block-all")

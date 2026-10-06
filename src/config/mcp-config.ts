@@ -32,6 +32,8 @@ export interface McpConfig {
   specRefreshMs: number;
   /** Token exchanges per user and minute (cache misses only). */
   exchangesPerMinute: number;
+  /** nexus-realtime on the Docker network, for the approvals banner. */
+  realtimeUrl: URL;
 }
 
 /** A service that contributes tools: `name` is the tool-name and scope prefix. */
@@ -119,8 +121,15 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
       problems.push(`${name} must be a positive integer`);
   }
 
+  const realtimeUrl = parseUrl(
+    env["REALTIME_URL"] || "http://nexus-realtime:3000",
+    "REALTIME_URL",
+    problems,
+  );
+
   if (
     problems.length > 0 ||
+    !realtimeUrl ||
     !canonicalUri ||
     !jwksUrl ||
     !apiBaseUrl ||
@@ -148,6 +157,7 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     apiAudience: env["MCP_API_AUDIENCE"] || "nexus-api",
     specRefreshMs: specRefreshSeconds * 1000,
     exchangesPerMinute,
+    realtimeUrl,
   };
 }
 

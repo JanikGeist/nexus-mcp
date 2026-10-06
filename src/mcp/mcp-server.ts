@@ -1,6 +1,8 @@
 import {
+  CLIENT_CAPABILITIES_META_KEY,
   McpServer,
   fromJsonSchema,
+  inputRequired,
   type CallToolResult,
   type ScopeChallengeHandler,
   type StandardSchemaWithJSON,
@@ -8,6 +10,7 @@ import {
 import { identityOf } from "../auth/token-verifier";
 import { READ_SCOPE } from "../config/mcp-config";
 import type { Denial } from "../connections/access.service";
+import type { ApprovalGate, GateOptions } from "../approvals/approval-flow";
 import type { ActivityOutcome } from "../connections/activity.service";
 import type { ApiToolRunner } from "../tools/api-tool-runner";
 import type { ApiTool } from "../tools/openapi-tools";
@@ -26,6 +29,12 @@ export interface ToolHooks {
   switchedOff(scope: string): Promise<boolean>;
   /** One activity-log row; must not throw. */
   record(tool: string, outcome: ActivityOutcome, status?: number): void;
+  /** Sensitive tools: the user's approval of exactly these arguments. */
+  approve(
+    tool: ApiTool,
+    args: Record<string, unknown>,
+    options: GateOptions,
+  ): Promise<ApprovalGate>;
 }
 
 /**
@@ -107,7 +116,48 @@ export function buildMcpServer(
         async (args, ctx) => {
           const refused = await refusal(tool.name, tool.scope);
           if (refused) return refused;
-          const run = await runner.run(tool, args, ctx.http?.authInfo);
+          let callArgs = args;
+          if (tool.sensitive) {
+            if (!hooks) {
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Approvals are not available." },
+                ],
+              };
+            }
+            // 2026-07-28 clients declare capabilities per request; 2025-era
+            // (stateless) requests carry none, so they get the text fallback.
+            const envelope = ctx.mcpReq.envelope as
+              | Record<string, { elicitation?: { url?: unknown } } | undefined>
+              | undefined;
+            const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY];
+            const gate = await hooks.approve(tool, args, {
+              urlElicitation: capabilities?.elicitation?.url !== undefined,
+              retried: ctx.mcpReq.inputResponses?.["approval"] !== undefined,
+              signal: ctx.mcpReq.signal,
+            });
+            if (gate.kind === "result") {
+              hooks.record(tool.name, gate.outcome);
+              return gate.result;
+            }
+            if (gate.kind === "elicit") {
+              hooks.record(tool.name, "APPROVAL_NEEDED");
+              return inputRequired({
+                inputRequests: {
+                  approval: inputRequired.elicitUrl({
+                    message: gate.message,
+                    url: gate.url,
+                  }),
+                },
+              });
+            }
+            // The decision may have taken a while: check the page again.
+            const refusedNow = await refusal(tool.name, tool.scope);
+            if (refusedNow) return refusedNow;
+            callArgs = gate.args;
+          }
+          const run = await runner.run(tool, callArgs, ctx.http?.authInfo);
           hooks?.record(tool.name, run.outcome, run.status);
           return run.result;
         },

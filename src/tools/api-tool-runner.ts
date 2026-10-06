@@ -8,6 +8,7 @@ import {
   TokenExchanger,
 } from "../auth/token-exchange";
 import type { ApiTool } from "./openapi-tools";
+import { READ_SCOPE } from "../config/mcp-config";
 import type { ActivityOutcome } from "../connections/activity.service";
 
 /** A tool's result plus what the activity log records about it. */
@@ -111,6 +112,39 @@ export class ApiToolRunner {
       );
     }
     return { result: success(tool.name, data), outcome: "OK", status };
+  }
+
+  /**
+   * Reads one item through the public API with a read-only exchanged token,
+   * for server-written texts such as the approval notification (the item's
+   * real title rather than what the AI said). `null` when the service says
+   * the item doesn't exist (404), `undefined` on any other failure.
+   */
+  async readItem(
+    path: string,
+    auth: AuthInfo,
+  ): Promise<Record<string, unknown> | null | undefined> {
+    try {
+      const url = new URL(path, this.config.apiBaseUrl);
+      if (url.origin !== this.config.apiBaseUrl.origin) return undefined;
+      const token = await this.exchanger.tokenFor(auth, READ_SCOPE);
+      const response = await this.fetchFn(url, {
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/json",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) return undefined;
+      const data: unknown = await response.json();
+      return data && typeof data === "object" && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
 }
 

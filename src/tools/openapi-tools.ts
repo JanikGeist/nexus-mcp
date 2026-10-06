@@ -6,6 +6,7 @@ interface McpExtension {
   description?: unknown;
   scope?: unknown;
   sensitive?: unknown;
+  preview?: unknown;
   /** Optional client hints; the method decides when absent. Never a control. */
   destructiveHint?: unknown;
   idempotentHint?: unknown;
@@ -58,9 +59,21 @@ export interface ApiOperation {
   /** Scope the exchanged token is requested with, and the one the caller's token must carry. */
   scope: string;
   sensitive: boolean;
+  /** For sensitive operations: what the approval page reads to show the real item. */
+  preview?: ToolPreview;
   /** Tool annotations for the client; hints only, never a control. */
   hints: { destructive: boolean; idempotent: boolean };
   source: string;
+}
+
+/**
+ * The public read route of the item a sensitive call affects (placeholders are
+ * path parameters of the operation) and the response fields to show.
+ */
+export interface ToolPreview {
+  path: string;
+  title: string;
+  details: string[];
 }
 
 /** An operation offered to AI clients as an MCP tool. */
@@ -85,6 +98,10 @@ const PARAM_TYPES = new Set(["string", "number", "integer", "boolean"]);
 const ARRAY_KEYWORDS = ["minItems", "maxItems", "uniqueItems"] as const;
 const COMPONENT_REF = /^#\/components\/schemas\/([A-Za-z0-9_.-]+)$/;
 const PROPERTY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+/** Same rule as nexus-authz's @McpTool: a public /api path, no `..`, query or encoding. */
+const PREVIEW_PATH =
+  /^\/api\/[a-z][a-z0-9-]*(\/([A-Za-z0-9_-]+|\{[A-Za-z][A-Za-z0-9_]*\}))*$/;
+const PREVIEW_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** Hints by method when `x-mcp` sets none: creating is additive, overwriting and deleting aren't. */
 const DEFAULT_HINTS: Record<
@@ -109,7 +126,8 @@ export function buildApiTools(
 
 /**
  * The subset of operations nexus-mcp lists as tools; the rest is reported.
- * Sensitive operations and DELETE wait for the approval flow (TKT-76).
+ * A sensitive operation needs a valid preview (it runs only after the user's
+ * approval); DELETE is offered only as a sensitive operation.
  */
 export function toolsOf(
   operations: ApiOperation[],
@@ -118,10 +136,12 @@ export function toolsOf(
   const tools: ApiTool[] = [];
   for (const operation of operations) {
     const where = `${operation.source}: ${operation.method} ${operation.pathTemplate} skipped`;
-    if (operation.sensitive)
-      problems.push(`${where}: sensitive operations need approvals (TKT-76)`);
-    else if (operation.method === "DELETE")
-      problems.push(`${where}: DELETE operations need approvals (TKT-76)`);
+    if (operation.sensitive && !operation.preview)
+      problems.push(`${where}: a sensitive operation needs a valid preview`);
+    else if (operation.method === "DELETE" && !operation.sensitive)
+      problems.push(
+        `${where}: DELETE is only offered as a sensitive operation`,
+      );
     else tools.push(operation);
   }
   return tools;
@@ -220,6 +240,11 @@ export function buildApiOperations(
         skip(`duplicate tool name ${name}`);
         continue;
       }
+      const preview = parsePreview(extension.preview, input.pathParams);
+      if (extension.preview !== undefined && !preview) {
+        skip("invalid x-mcp preview");
+        continue;
+      }
       const httpMethod = method.toUpperCase() as HttpMethod;
       const defaults = DEFAULT_HINTS[httpMethod];
       tools.push({
@@ -233,6 +258,7 @@ export function buildApiOperations(
         bodyParams: body.bodyParams,
         scope,
         sensitive: extension.sensitive === true,
+        ...(preview ? { preview } : {}),
         hints: {
           destructive:
             typeof extension.destructiveHint === "boolean"
@@ -305,6 +331,25 @@ function buildInput(
   if (missing.length > 0)
     return { error: `path parameter ${missing.join(", ")} is not described` };
   return { schema, pathParams, queryParams };
+}
+
+function parsePreview(
+  value: unknown,
+  pathParams: readonly string[],
+): ToolPreview | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { path, title, details = [] } = value as Record<string, unknown>;
+  if (typeof path !== "string" || !PREVIEW_PATH.test(path)) return undefined;
+  if (typeof title !== "string" || !PREVIEW_FIELD.test(title)) return undefined;
+  if (
+    !Array.isArray(details) ||
+    details.some((d) => typeof d !== "string" || !PREVIEW_FIELD.test(d))
+  )
+    return undefined;
+  const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+  if (placeholders.some((p) => !pathParams.includes(p as string)))
+    return undefined;
+  return { path, title, details: details as string[] };
 }
 
 /**

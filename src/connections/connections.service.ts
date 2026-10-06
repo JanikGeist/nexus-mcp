@@ -6,14 +6,16 @@ import type { McpConfig } from "../config/mcp-config";
 import { PrismaService } from "../prisma/prisma.service";
 import { TokenExchanger } from "../auth/token-exchange";
 import { ToolRegistry } from "../tools/tool-registry";
+import { ApprovalService } from "../approvals/approval.service";
 import { hostOf } from "./client-host";
 import { knownScopes, scopeLabel } from "./scopes";
 
 export const CONNECTION_STATUSES = ["PENDING", "ACTIVE", "BLOCKED"] as const;
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
 
-/** nexus-notifications consumes this command from `nexus.commands`. */
-export const SEND_NOTIFICATION_COMMAND = "notifications.send";
+import { SEND_NOTIFICATION_COMMAND } from "./notification-command";
+
+export { SEND_NOTIFICATION_COMMAND };
 
 /** A connection as the Connected AI page shows it. */
 export interface ConnectionView {
@@ -54,6 +56,7 @@ export class ConnectionsService {
     private readonly outbox: OutboxService,
     private readonly exchanger: TokenExchanger,
     private readonly registry: ToolRegistry,
+    private readonly approvals: ApprovalService,
     @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
 
@@ -130,7 +133,11 @@ export class ConnectionsService {
           : { status, blockedAt: now },
       include: withOverrides,
     });
-    if (status === "BLOCKED") this.exchanger.evict(userId, existing.clientId);
+    if (status === "BLOCKED") {
+      this.exchanger.evict(userId, existing.clientId);
+      // A disconnected agent's waiting or approved actions never run.
+      await this.approvals.cancelFor(userId, existing.clientId);
+    }
     return this.toView(updated);
   }
 
@@ -189,6 +196,7 @@ export class ConnectionsService {
       }),
     ]);
     this.exchanger.evict(userId);
+    await this.approvals.cancelFor(userId);
     return { blocked: count };
   }
 
@@ -199,6 +207,7 @@ export class ConnectionsService {
       this.prisma.userState.deleteMany({ where: { userId } }),
       this.prisma.riskAcknowledgment.deleteMany({ where: { userId } }),
       this.prisma.activityLog.deleteMany({ where: { userId } }),
+      this.prisma.approval.deleteMany({ where: { userId } }),
     ]);
     return count;
   }

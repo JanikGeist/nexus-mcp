@@ -19,6 +19,13 @@ export class UpdateConnectionDto {
   status!: "ACTIVE" | "BLOCKED";
 }
 
+/** Body of PATCH /approvals/{id}: the user's decision. */
+export class DecideApprovalDto {
+  @ApiProperty({ enum: ["APPROVED", "DENIED"] })
+  @IsIn(["APPROVED", "DENIED"])
+  status!: "APPROVED" | "DENIED";
+}
+
 /** Body of PUT /connections/{id}/permissions/{scope}: switch it on or off. */
 export class SetPermissionDto {
   @IsBoolean()
@@ -95,6 +102,40 @@ export class ActivityPageDoc {
   items!: ActivityViewDoc[];
   @ApiPropertyOptional({ type: String, nullable: true })
   nextCursor!: string | null;
+}
+
+export class ApprovalPreviewDoc {
+  path!: string;
+  title!: string;
+  @ApiProperty({ type: [String] })
+  details!: string[];
+  /** The read route filled with the call's arguments; the page fetches it with the user's session. */
+  url!: string;
+}
+
+export class ApprovalViewDoc {
+  id!: string;
+  tool!: string;
+  clientId!: string;
+  clientHost!: string;
+  /** What the AI sent; show as plain text. */
+  @ApiProperty({ type: Object })
+  args!: Record<string, unknown>;
+  @ApiProperty({ type: ApprovalPreviewDoc })
+  preview!: ApprovalPreviewDoc;
+  @ApiProperty({
+    enum: ["PENDING", "APPROVED", "DENIED", "EXPIRED", "USED", "CANCELLED"],
+  })
+  status!: string;
+  createdAt!: string;
+  expiresAt!: string;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  decidedAt!: string | null;
+}
+
+export class ApprovalListDoc {
+  @ApiProperty({ type: [ApprovalViewDoc] })
+  items!: ApprovalViewDoc[];
 }
 
 export class ConnectionListDoc {

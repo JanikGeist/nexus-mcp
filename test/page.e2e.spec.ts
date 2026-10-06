@@ -241,7 +241,126 @@ describe("Connected AI page API (e2e)", () => {
     });
   });
 
+  describe("approvals", () => {
+    const APPROVAL = "11111111-2222-4333-8444-555555555555";
+    const approval = (over: Record<string, unknown> = {}) => ({
+      id: APPROVAL,
+      userId: "sub-alice",
+      clientId: "https://claude.ai/oauth/claude-code-client-metadata",
+      tool: "todos.delete",
+      argsHash: "x".repeat(64),
+      args: { id: ID },
+      previewPath: `/api/todos/${ID}`,
+      status: "PENDING",
+      createdAt: new Date("2026-10-05T10:00:00.000Z"),
+      expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+      decidedAt: null,
+      usedAt: null,
+      ...over,
+    });
+
+    beforeEach(() => {
+      prisma.approval.findFirst.mockReset();
+      prisma.approval.updateMany.mockReset();
+    });
+
+    it("lists the caller's waiting approvals", async () => {
+      prisma.approval.findMany.mockResolvedValue([approval()] as never);
+      const res = await http().get("/approvals").set(IDENTITY).expect(200);
+      expect(res.body.items).toEqual([
+        expect.objectContaining({
+          id: APPROVAL,
+          tool: "todos.delete",
+          clientHost: "claude.ai",
+          args: { id: ID },
+          status: "PENDING",
+        }),
+      ]);
+      expect(prisma.approval.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: "sub-alice",
+            status: "PENDING",
+          }),
+        }),
+      );
+    });
+
+    it("approves from the platform's own origin", async () => {
+      prisma.approval.findFirst.mockResolvedValue(approval() as never);
+      prisma.approval.updateMany.mockResolvedValue({ count: 1 });
+      await http()
+        .patch(`/approvals/${APPROVAL}`)
+        .set(IDENTITY)
+        .set("Origin", ORIGIN)
+        .send({ status: "APPROVED" })
+        .expect(200);
+      expect(prisma.approval.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: APPROVAL,
+            userId: "sub-alice",
+            status: "PENDING",
+          }),
+        }),
+      );
+    });
+
+    it("is a 404 for someone else's approval, read or decided", async () => {
+      prisma.approval.findFirst.mockResolvedValue(null);
+      await http().get(`/approvals/${APPROVAL}`).set(IDENTITY).expect(404);
+      await http()
+        .patch(`/approvals/${APPROVAL}`)
+        .set(IDENTITY)
+        .set("Origin", ORIGIN)
+        .send({ status: "APPROVED" })
+        .expect(404);
+      expect(prisma.approval.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("is a 409 for an approval that is no longer waiting", async () => {
+      prisma.approval.findFirst.mockResolvedValue(
+        approval({ status: "EXPIRED" }) as never,
+      );
+      prisma.approval.updateMany.mockResolvedValue({ count: 0 });
+      await http()
+        .patch(`/approvals/${APPROVAL}`)
+        .set(IDENTITY)
+        .set("Origin", ORIGIN)
+        .send({ status: "DENIED" })
+        .expect(409);
+    });
+
+    it.each([
+      [
+        "a token (the agent itself)",
+        { Authorization: "Bearer agent-token", Origin: ORIGIN },
+        401,
+      ],
+      ["another origin", { Origin: "https://mcp.nexus.test" }, 403],
+      ["no origin", {}, 403],
+    ])("refuses a decision from %s", async (_label, headers, status) => {
+      await http()
+        .patch(`/approvals/${APPROVAL}`)
+        .set(IDENTITY)
+        .set(headers as Record<string, string>)
+        .send({ status: "APPROVED" })
+        .expect(status);
+      expect(prisma.approval.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects any other decision", async () => {
+      await http()
+        .patch(`/approvals/${APPROVAL}`)
+        .set(IDENTITY)
+        .set("Origin", ORIGIN)
+        .send({ status: "USED" })
+        .expect(400);
+    });
+  });
+
   it("disconnects everything with POST /connections/block-all", async () => {
+    prisma.approval.updateMany.mockResolvedValue({ count: 0 });
     prisma.$transaction.mockResolvedValue([{ count: 3 }, {}] as never);
     const res = await http()
       .post("/connections/block-all")
