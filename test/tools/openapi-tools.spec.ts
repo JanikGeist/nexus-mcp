@@ -284,6 +284,35 @@ describe("buildApiTools", () => {
       expect(problems.join()).toMatch(/invalid x-mcp preview/);
     });
 
+    it("keeps a valid consequence and skips the operation for a bad one", () => {
+      const consequence = {
+        path: "/api/todos/{id}/usage",
+        count: "entries",
+        text: "{count} entries change",
+      };
+      const problems: string[] = [];
+      const [tool] = buildApiTools(
+        source,
+        doc({ path: "/api/todos/{id}", title: "title", consequence }),
+        problems,
+      );
+      expect(tool?.preview?.consequence).toEqual(consequence);
+      for (const bad of [
+        { ...consequence, text: "<b>{count}</b>" },
+        { ...consequence, text: "no count" },
+        { ...consequence, path: "/api/todos/{other}/usage" },
+        { ...consequence, count: "a.b" },
+      ]) {
+        expect(
+          buildApiOperations(
+            source,
+            doc({ path: "/api/todos/{id}", title: "title", consequence: bad }),
+            problems,
+          ),
+        ).toEqual([]);
+      }
+    });
+
     describe("a batch tool's list preview", () => {
       const ids = {
         type: "array",

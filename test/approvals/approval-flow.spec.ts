@@ -10,6 +10,7 @@ import {
   ApprovalFlow,
   DECISION_WAIT_MS,
   RETRY_WAIT_MS,
+  consequenceText,
 } from "../../src/approvals/approval-flow";
 
 const CLAUDE = "https://claude.ai/oauth/claude-code-client-metadata";
@@ -195,6 +196,55 @@ describe("ApprovalFlow", () => {
     expect(gate).toMatchObject({ kind: "elicit" });
     expect(approvals.findLatest).not.toHaveBeenCalled();
     expect(approvals.create).toHaveBeenCalled();
+  });
+
+  describe("a consequence", () => {
+    const consequence = {
+      path: "/api/meals/recipes/{id}/plan-usage",
+      count: "entries",
+      text: "{count} meal plan entries become one-off items",
+    };
+    const recipeDelete = {
+      name: "meals.recipe_delete",
+      sensitive: true,
+      preview: {
+        path: "/api/meals/recipes/{id}",
+        title: "title",
+        details: [],
+        consequence,
+      },
+    } as unknown as ApiTool;
+
+    it("is read with the user's token and told in the notification", async () => {
+      approvals.findLive.mockResolvedValue(null);
+      runner.readItem
+        .mockResolvedValueOnce({ title: "Pancakes" })
+        .mockResolvedValueOnce({ entries: 3 });
+      approvals.create.mockResolvedValue(approval("PENDING"));
+      approvals.waitForDecision.mockResolvedValue(approval("PENDING"));
+      await flow.gate("sub-1", auth, recipeDelete, { id: TODO }, plain);
+      expect(runner.readItem).toHaveBeenCalledWith(
+        `/api/meals/recipes/${TODO}/plan-usage`,
+        auth,
+      );
+      expect(approvals.create).toHaveBeenCalledWith(
+        "sub-1",
+        CLAUDE,
+        recipeDelete,
+        { id: TODO },
+        ["Pancakes"],
+        "3 meal plan entries become one-off items",
+      );
+    });
+
+    it.each([
+      [0, undefined],
+      [undefined, undefined],
+      ["3", undefined],
+      [2, "2 meal plan entries become one-off items"],
+    ])("turns a count of %j into %j", (count, text) => {
+      expect(consequenceText(consequence, count)).toBe(text);
+    });
   });
 
   describe("a batch", () => {

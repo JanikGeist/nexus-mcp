@@ -78,6 +78,8 @@ export interface ToolPreview {
   details: string[];
   /** The array argument whose elements fill its placeholder, one item each. */
   list?: string;
+  /** A side effect shown before approving: a count read from `path`, put into `text`. */
+  consequence?: { path: string; count: string; text: string };
 }
 
 /** An operation offered to AI clients as an MCP tool. */
@@ -106,6 +108,8 @@ const PROPERTY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PREVIEW_PATH =
   /^\/api\/[a-z][a-z0-9-]*(\/([A-Za-z0-9_-]+|\{[A-Za-z][A-Za-z0-9_]*\}))*$/;
 const PREVIEW_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** Same rule as nexus-authz: plain text with one `{count}`, at most 120 characters. */
+const CONSEQUENCE_TEXT = /^[^{}<>]*\{count\}[^{}<>]*$/;
 
 /** Hints by method when `x-mcp` sets none: creating is additive, overwriting and deleting aren't. */
 const DEFAULT_HINTS: Record<
@@ -347,7 +351,12 @@ function parsePreview(
   schema: ToolInputSchema,
 ): ToolPreview | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { path, title, details = [] } = value as Record<string, unknown>;
+  const {
+    path,
+    title,
+    details = [],
+    consequence,
+  } = value as Record<string, unknown>;
   if (typeof path !== "string" || !PREVIEW_PATH.test(path)) return undefined;
   if (typeof title !== "string" || !PREVIEW_FIELD.test(title)) return undefined;
   if (
@@ -363,12 +372,36 @@ function parsePreview(
   const list = lists[0];
   if (list !== undefined && !isIdList(schema.properties[list]))
     return undefined;
+  const parsedConsequence = parseConsequence(consequence, pathParams);
+  if (consequence !== undefined && !parsedConsequence) return undefined;
   return {
     path,
     title,
     details: details as string[],
     ...(list !== undefined ? { list } : {}),
+    ...(parsedConsequence ? { consequence: parsedConsequence } : {}),
   };
+}
+
+/** A consequence is read once per call, so only path parameters fill it. */
+function parseConsequence(
+  value: unknown,
+  pathParams: readonly string[],
+): ToolPreview["consequence"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { path, count, text } = value as Record<string, unknown>;
+  if (typeof path !== "string" || !PREVIEW_PATH.test(path)) return undefined;
+  if (typeof count !== "string" || !PREVIEW_FIELD.test(count)) return undefined;
+  if (
+    typeof text !== "string" ||
+    text.length > 120 ||
+    !CONSEQUENCE_TEXT.test(text)
+  )
+    return undefined;
+  const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+  if (placeholders.some((p) => !pathParams.includes(p as string)))
+    return undefined;
+  return { path, count, text };
 }
 
 /** An argument a list preview may expand: a bounded array of uuids. */

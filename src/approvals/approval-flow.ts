@@ -3,10 +3,11 @@ import type { AuthInfo, CallToolResult } from "@modelcontextprotocol/server";
 import type { Approval } from "@prisma/client";
 import type { ActivityOutcome } from "../connections/activity.service";
 import { ApiToolRunner } from "../tools/api-tool-runner";
-import type { ApiTool } from "../tools/openapi-tools";
+import type { ApiTool, ToolPreview } from "../tools/openapi-tools";
 import {
   ApprovalService,
   TooManyPendingError,
+  fillPreview,
   previewPaths,
 } from "./approval.service";
 
@@ -85,6 +86,7 @@ export class ApprovalFlow {
           ? [String(title)]
           : [];
       });
+      const consequence = await this.readConsequence(tool, args, auth);
       try {
         approval = await this.approvals.create(
           userId,
@@ -92,6 +94,7 @@ export class ApprovalFlow {
           tool,
           args,
           titles,
+          ...(consequence ? [consequence] : []),
         );
       } catch (err) {
         if (err instanceof TooManyPendingError) {
@@ -168,6 +171,34 @@ export class ApprovalFlow {
     }
     return Promise.all(paths.map((path) => this.runner.readItem(path, auth)));
   }
+
+  /** The side effect worth telling the user, read like the item (best effort). */
+  private async readConsequence(
+    tool: ApiTool,
+    args: Record<string, unknown>,
+    auth: AuthInfo,
+  ): Promise<string | undefined> {
+    const consequence = tool.preview?.consequence;
+    if (!consequence) return undefined;
+    let path: string;
+    try {
+      path = fillPreview(consequence.path, args);
+    } catch {
+      return undefined;
+    }
+    const result = await this.runner.readItem(path, auth);
+    return consequenceText(consequence, result?.[consequence.count]);
+  }
+}
+
+/** `{count}` filled into the consequence text, or `undefined` for none (or a count of 0). */
+export function consequenceText(
+  consequence: NonNullable<ToolPreview["consequence"]>,
+  value: unknown,
+): string | undefined {
+  const count = typeof value === "number" ? value : Number.NaN;
+  if (!Number.isInteger(count) || count <= 0) return undefined;
+  return consequence.text.replace("{count}", String(count));
 }
 
 /** The refusal when items the call affects don't exist, or `undefined` if all are there. */

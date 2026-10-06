@@ -55,7 +55,12 @@ export interface ApprovalView {
    * What the page reads (with the user's session) to show the real item:
    * `url` for a single item, `urls` with one entry per item (always set).
    */
-  preview: ToolPreview & { url: string; urls: string[] };
+  preview: Omit<ToolPreview, "consequence"> & {
+    url: string;
+    urls: string[];
+    /** Read `url` with the user's session; show `text` with `{count}` when the count is above 0. */
+    consequence?: NonNullable<ToolPreview["consequence"]> & { url: string };
+  };
   status: ApprovalStatus;
   createdAt: string;
   expiresAt: string;
@@ -155,6 +160,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     tool: ApiTool,
     args: Record<string, unknown>,
     itemTitles: string[],
+    consequence?: string,
   ): Promise<Approval> {
     if (!tool.preview) throw new Error(`${tool.name} has no preview`);
     const now = this.now();
@@ -181,7 +187,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
           expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
         },
       });
-      await this.notify(created, itemTitles, paths.length, tx);
+      await this.notify(created, itemTitles, paths.length, consequence, tx);
       return created;
     });
     void this.realtime.approvalChanged(userId, "approval.created", {
@@ -319,10 +325,13 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     approval: Approval,
     itemTitles: string[],
     itemCount: number,
+    consequence: string | undefined,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const url = this.pageUrl(approval.id);
-    const what = describeItems(itemTitles, itemCount);
+    const what =
+      describeItems(itemTitles, itemCount) +
+      (consequence ? ` (${consequence})` : "");
     await this.outbox.enqueueCommand(
       SEND_NOTIFICATION_COMMAND,
       {
@@ -359,6 +368,17 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         title: tool?.preview?.title ?? "title",
         details: tool?.preview?.details ?? [],
         ...(tool?.preview?.list ? { list: tool.preview.list } : {}),
+        ...(tool?.preview?.consequence
+          ? {
+              consequence: {
+                ...tool.preview.consequence,
+                url: fillPreview(
+                  tool.preview.consequence.path,
+                  row.args as Record<string, unknown>,
+                ),
+              },
+            }
+          : {}),
         url: row.previewPath,
         urls: Array.isArray(row.previewPaths)
           ? (row.previewPaths as string[])

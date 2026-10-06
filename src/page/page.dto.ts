@@ -104,6 +104,16 @@ export class ActivityPageDoc {
   nextCursor!: string | null;
 }
 
+export class ApprovalConsequenceDoc {
+  path!: string;
+  /** The numeric field of the response at `url`. */
+  count!: string;
+  /** Shown with `{count}` filled in when the count is above 0. */
+  text!: string;
+  /** The consequence route filled with the call's arguments. */
+  url!: string;
+}
+
 export class ApprovalPreviewDoc {
   path!: string;
   title!: string;
@@ -116,6 +126,7 @@ export class ApprovalPreviewDoc {
   /** One read route per item (a single item is a list of one). */
   @ApiProperty({ type: [String] })
   urls!: string[];
+  consequence?: ApprovalConsequenceDoc;
 }
 
 export class ApprovalViewDoc {

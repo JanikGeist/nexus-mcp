@@ -145,6 +145,23 @@ describe("ApprovalService", () => {
       );
     });
 
+    it("adds the consequence to the notification", async () => {
+      prisma.approval.count.mockResolvedValue(0);
+      prisma.approval.create.mockResolvedValue(row() as never);
+      await service.create(
+        "sub-1",
+        CLAUDE,
+        tool,
+        { id: TODO },
+        ["Pancakes"],
+        "3 meal plan entries become one-off items",
+      );
+      const [, command] = outbox.enqueueCommand.mock.calls[0]!;
+      expect((command as { message: { body: string } }).message.body).toContain(
+        'on "Pancakes" (3 meal plan entries become one-off items). Approve',
+      );
+    });
+
     it("never builds a preview path that leaves its segment", () => {
       expect(() => fillPreview("/api/todos/{id}", { id: "../admin" })).toThrow(
         /not a valid value/,
