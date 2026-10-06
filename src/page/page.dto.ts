@@ -147,6 +147,9 @@ export class ApprovalViewDoc {
   expiresAt!: string;
   @ApiPropertyOptional({ type: String, nullable: true })
   decidedAt!: string | null;
+  /** Where the user decided: the approval page or an ntfy button. */
+  @ApiPropertyOptional({ enum: ["browser", "phone"], nullable: true })
+  decidedVia!: "browser" | "phone" | null;
 }
 
 export class ApprovalListDoc {

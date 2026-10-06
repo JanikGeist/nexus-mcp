@@ -23,6 +23,7 @@ import { AcknowledgmentService } from "./connections/acknowledgment.service";
 import { AccessService } from "./connections/access.service";
 import { ActivityService } from "./connections/activity.service";
 import { PageController } from "./page/page.controller";
+import { ApprovalActionsController } from "./page/approval-actions.controller";
 import { PageRequestGuard } from "./page/page-request.guard";
 import { TokenExchanger } from "./auth/token-exchange";
 import { ToolRegistry } from "./tools/tool-registry";
@@ -53,7 +54,7 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
       },
     }),
   ],
-  controllers: [HealthController, PageController],
+  controllers: [HealthController, PageController, ApprovalActionsController],
   providers: [
     {
       provide: SIGNING_KEYS,
