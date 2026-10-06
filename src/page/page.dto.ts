@@ -109,8 +109,13 @@ export class ApprovalPreviewDoc {
   title!: string;
   @ApiProperty({ type: [String] })
   details!: string[];
+  /** A batch tool's array argument, one item per element. */
+  list?: string;
   /** The read route filled with the call's arguments; the page fetches it with the user's session. */
   url!: string;
+  /** One read route per item (a single item is a list of one). */
+  @ApiProperty({ type: [String] })
+  urls!: string[];
 }
 
 export class ApprovalViewDoc {

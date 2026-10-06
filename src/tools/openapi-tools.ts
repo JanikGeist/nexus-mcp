@@ -68,12 +68,16 @@ export interface ApiOperation {
 
 /**
  * The public read route of the item a sensitive call affects (placeholders are
- * path parameters of the operation) and the response fields to show.
+ * path parameters of the operation) and the response fields to show. A batch
+ * tool's preview may instead name one array argument of uuids (`list`): the
+ * approval then shows one item per element.
  */
 export interface ToolPreview {
   path: string;
   title: string;
   details: string[];
+  /** The array argument whose elements fill its placeholder, one item each. */
+  list?: string;
 }
 
 /** An operation offered to AI clients as an MCP tool. */
@@ -240,7 +244,11 @@ export function buildApiOperations(
         skip(`duplicate tool name ${name}`);
         continue;
       }
-      const preview = parsePreview(extension.preview, input.pathParams);
+      const preview = parsePreview(
+        extension.preview,
+        input.pathParams,
+        input.schema,
+      );
       if (extension.preview !== undefined && !preview) {
         skip("invalid x-mcp preview");
         continue;
@@ -336,6 +344,7 @@ function buildInput(
 function parsePreview(
   value: unknown,
   pathParams: readonly string[],
+  schema: ToolInputSchema,
 ): ToolPreview | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { path, title, details = [] } = value as Record<string, unknown>;
@@ -346,10 +355,32 @@ function parsePreview(
     details.some((d) => typeof d !== "string" || !PREVIEW_FIELD.test(d))
   )
     return undefined;
-  const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
-  if (placeholders.some((p) => !pathParams.includes(p as string)))
+  const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map(
+    (m) => m[1] as string,
+  );
+  const lists = placeholders.filter((p) => !pathParams.includes(p));
+  if (lists.length > 1) return undefined;
+  const list = lists[0];
+  if (list !== undefined && !isIdList(schema.properties[list]))
     return undefined;
-  return { path, title, details: details as string[] };
+  return {
+    path,
+    title,
+    details: details as string[],
+    ...(list !== undefined ? { list } : {}),
+  };
+}
+
+/** An argument a list preview may expand: a bounded array of uuids. */
+function isIdList(property: unknown): boolean {
+  const schema = property as Record<string, unknown> | undefined;
+  const items = schema?.["items"] as Record<string, unknown> | undefined;
+  return (
+    schema?.["type"] === "array" &&
+    typeof schema["maxItems"] === "number" &&
+    items?.["type"] === "string" &&
+    items["format"] === "uuid"
+  );
 }
 
 /**

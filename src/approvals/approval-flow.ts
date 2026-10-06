@@ -7,7 +7,7 @@ import type { ApiTool } from "../tools/openapi-tools";
 import {
   ApprovalService,
   TooManyPendingError,
-  fillPreview,
+  previewPaths,
 } from "./approval.service";
 
 /** How long a tool call waits for the user's decision before answering "approval needed". */
@@ -74,24 +74,24 @@ export class ApprovalFlow {
     if (approval?.status === "APPROVED") return this.claim(approval);
 
     if (!approval) {
-      const item = await this.readItem(tool, args, auth);
+      const items = await this.readItems(tool, args, auth);
       // Nothing to ask the user about (e.g. a retry after it was deleted).
-      if (item === null) {
-        return refuse(
-          "That item doesn't exist (anymore), so there is nothing to approve or do.",
-          "API_ERROR",
-        );
-      }
-      const title = item?.[tool.preview?.title ?? ""];
+      const gone = goneItems(tool, args, items);
+      if (gone) return refuse(gone, "API_ERROR");
+      const titleField = tool.preview?.title ?? "";
+      const titles = items.flatMap((item) => {
+        const title = item?.[titleField];
+        return typeof title === "string" || typeof title === "number"
+          ? [String(title)]
+          : [];
+      });
       try {
         approval = await this.approvals.create(
           userId,
           auth.clientId,
           tool,
           args,
-          typeof title === "string" || typeof title === "number"
-            ? String(title)
-            : undefined,
+          titles,
         );
       } catch (err) {
         if (err instanceof TooManyPendingError) {
@@ -150,21 +150,42 @@ export class ApprovalFlow {
     return { kind: "run", args };
   }
 
-  /** The item the call affects, as the service has it: `null` = gone, `undefined` = unknown. */
-  private async readItem(
+  /**
+   * The items the call affects, as the service has them (one, or one per
+   * element of a list preview): `null` = gone, `undefined` = unknown.
+   */
+  private async readItems(
     tool: ApiTool,
     args: Record<string, unknown>,
     auth: AuthInfo,
-  ): Promise<Record<string, unknown> | null | undefined> {
-    if (!tool.preview) return undefined;
-    let path: string;
+  ): Promise<Array<Record<string, unknown> | null | undefined>> {
+    if (!tool.preview) return [undefined];
+    let paths: string[];
     try {
-      path = fillPreview(tool.preview.path, args);
+      paths = previewPaths(tool.preview, args);
     } catch {
-      return undefined;
+      return [undefined];
     }
-    return this.runner.readItem(path, auth);
+    return Promise.all(paths.map((path) => this.runner.readItem(path, auth)));
   }
+}
+
+/** The refusal when items the call affects don't exist, or `undefined` if all are there. */
+function goneItems(
+  tool: ApiTool,
+  args: Record<string, unknown>,
+  items: Array<Record<string, unknown> | null | undefined>,
+): string | undefined {
+  const list = tool.preview?.list;
+  if (!list) {
+    return items[0] === null
+      ? "That item doesn't exist (anymore), so there is nothing to approve or do."
+      : undefined;
+  }
+  const ids = args[list] as unknown[];
+  const missing = ids.filter((_id, index) => items[index] === null);
+  if (missing.length === 0) return undefined;
+  return `These ${list} don't exist (anymore): ${missing.map(String).join(", ")}. Nothing was asked or done; call again without them if the rest should go.`;
 }
 
 /** The answer for a DENIED, EXPIRED or CANCELLED approval. */
