@@ -1,11 +1,50 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { IsIn, IsInt, Max, Min } from "class-validator";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from "class-validator";
+import { ACTIVITY_OUTCOMES } from "../connections/activity.service";
 
 /** Body of PATCH /connections/{id}: confirm / allow again, or disconnect. */
 export class UpdateConnectionDto {
   @ApiProperty({ enum: ["ACTIVE", "BLOCKED"] })
   @IsIn(["ACTIVE", "BLOCKED"])
   status!: "ACTIVE" | "BLOCKED";
+}
+
+/** Body of PUT /connections/{id}/permissions/{scope}: switch it on or off. */
+export class SetPermissionDto {
+  @IsBoolean()
+  enabled!: boolean;
+}
+
+/** Query of GET /activity. */
+export class QueryActivityDto {
+  /** `nextCursor` of the previous page. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cursor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  /** Only this agent's calls (a connection's clientId). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  clientId?: string;
 }
 
 /** Body of PUT /acknowledgment: the notice version the page showed. */
@@ -18,6 +57,13 @@ export class AcceptNoticeDto {
 
 // Response shapes, for the OpenAPI document.
 
+export class PermissionViewDoc {
+  scope!: string;
+  label!: string;
+  granted!: boolean;
+  enabled!: boolean;
+}
+
 export class ConnectionViewDoc {
   id!: string;
   clientId!: string;
@@ -28,6 +74,27 @@ export class ConnectionViewDoc {
   lastUsedAt!: string;
   activatedAt!: string | null;
   blockedAt!: string | null;
+  @ApiProperty({ type: [PermissionViewDoc] })
+  permissions!: PermissionViewDoc[];
+}
+
+export class ActivityViewDoc {
+  id!: string;
+  at!: string;
+  clientId!: string;
+  clientHost!: string;
+  tool!: string;
+  @ApiProperty({ enum: ACTIVITY_OUTCOMES })
+  outcome!: string;
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  status!: number | null;
+}
+
+export class ActivityPageDoc {
+  @ApiProperty({ type: [ActivityViewDoc] })
+  items!: ActivityViewDoc[];
+  @ApiPropertyOptional({ type: String, nullable: true })
+  nextCursor!: string | null;
 }
 
 export class ConnectionListDoc {

@@ -26,6 +26,8 @@ const row = (over: Record<string, unknown> = {}) => ({
   status: "PENDING",
   activatedAt: null,
   blockedAt: null,
+  lastScopes: "openid nexus:read",
+  scopeOverrides: [],
   firstSeen: new Date("2026-10-05T08:00:00.000Z"),
   lastSeen: new Date("2026-10-05T09:00:00.000Z"),
   ...over,
@@ -142,6 +144,100 @@ describe("Connected AI page API (e2e)", () => {
       prisma.connection.findFirst.mockResolvedValue(null);
       await patch({ status: "BLOCKED" }).expect(404);
       expect(prisma.connection.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("PUT /connections/:id/permissions/:scope", () => {
+    const put = (scope: string, body: unknown) =>
+      http()
+        .put(`/connections/${ID}/permissions/${scope}`)
+        .set(IDENTITY)
+        .set("Origin", ORIGIN)
+        .send(body as object);
+
+    it("switches reading off and shows it on the card", async () => {
+      prisma.connection.findFirst.mockResolvedValue(row() as never);
+      prisma.connection.findUniqueOrThrow.mockResolvedValue(
+        row({ scopeOverrides: [{ scope: "nexus:read" }] }) as never,
+      );
+      const res = await put("nexus:read", { enabled: false }).expect(200);
+      expect(res.body.permissions).toEqual([
+        {
+          scope: "nexus:read",
+          label: "Read your Nexus data",
+          granted: true,
+          enabled: false,
+        },
+      ]);
+      expect(prisma.scopeOverride.upsert).toHaveBeenCalled();
+    });
+
+    it("is a 404 for a permission no tool needs", async () => {
+      await put("files:delete", { enabled: false }).expect(404);
+    });
+
+    it("rejects a body without a boolean", async () => {
+      await put("nexus:read", { enabled: "no" }).expect(400);
+    });
+
+    it("refuses a cross-origin switch", async () => {
+      await http()
+        .put(`/connections/${ID}/permissions/nexus:read`)
+        .set(IDENTITY)
+        .set("Origin", "https://evil.example")
+        .send({ enabled: true })
+        .expect(403);
+    });
+  });
+
+  describe("GET /activity", () => {
+    it("lists the caller's activity, filtered and paged", async () => {
+      prisma.activityLog.findMany.mockResolvedValue([
+        {
+          id: ID,
+          userId: "sub-alice",
+          clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+          tool: "todos.create",
+          outcome: "SWITCHED_OFF",
+          status: null,
+          createdAt: new Date("2026-10-05T10:00:00.000Z"),
+        },
+      ] as never);
+      const res = await http()
+        .get("/activity")
+        .query({
+          limit: 10,
+          clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        })
+        .set(IDENTITY)
+        .expect(200);
+      expect(res.body).toEqual({
+        items: [
+          expect.objectContaining({
+            tool: "todos.create",
+            outcome: "SWITCHED_OFF",
+            clientHost: "claude.ai",
+          }),
+        ],
+        nextCursor: null,
+      });
+      expect(prisma.activityLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: "sub-alice",
+            clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+          },
+          take: 11,
+        }),
+      );
+    });
+
+    it.each([
+      ["a limit above 100", { limit: 500 }],
+      ["an unknown query field", { userId: "sub-bob" }],
+      ["a forged cursor", { cursor: "bm9wZQ" }],
+    ])("rejects %s with 400", async (_label, query) => {
+      await http().get("/activity").query(query).set(IDENTITY).expect(400);
     });
   });
 

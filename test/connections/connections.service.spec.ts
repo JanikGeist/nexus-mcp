@@ -3,6 +3,7 @@ import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
 import type { OutboxService } from "@janikgeist/nexus-messaging";
 import type { PrismaService } from "../../src/prisma/prisma.service";
 import type { TokenExchanger } from "../../src/auth/token-exchange";
+import type { ToolRegistry } from "../../src/tools/tool-registry";
 import { loadMcpConfig } from "../../src/config/mcp-config";
 import {
   ConnectionsService,
@@ -22,6 +23,8 @@ function row(over: Record<string, unknown> = {}) {
     status: "PENDING",
     activatedAt: null,
     blockedAt: null,
+    lastScopes: "openid nexus:read",
+    scopeOverrides: [],
     firstSeen: new Date("2026-10-05T08:00:00.000Z"),
     lastSeen: new Date("2026-10-05T09:00:00.000Z"),
     ...over,
@@ -32,6 +35,7 @@ describe("ConnectionsService", () => {
   let prisma: DeepMockProxy<PrismaService>;
   let outbox: DeepMockProxy<OutboxService>;
   let exchanger: DeepMockProxy<TokenExchanger>;
+  let registry: DeepMockProxy<ToolRegistry>;
   let service: ConnectionsService;
   const now = new Date("2026-10-05T10:00:00.000Z");
 
@@ -39,6 +43,13 @@ describe("ConnectionsService", () => {
     prisma = mockDeep<PrismaService>();
     outbox = mockDeep<OutboxService>();
     exchanger = mockDeep<TokenExchanger>();
+    registry = mockDeep<ToolRegistry>();
+    // Loaded tools need nexus:read and todos:write.
+    registry.operations.mockReturnValue([
+      { scope: "nexus:read" },
+      { scope: "todos:write" },
+      { scope: "todos:write" },
+    ] as never);
     prisma.$transaction.mockImplementation(((arg: unknown) =>
       typeof arg === "function"
         ? (arg as (tx: unknown) => unknown)(prisma)
@@ -47,6 +58,7 @@ describe("ConnectionsService", () => {
       prisma as unknown as PrismaService,
       outbox as unknown as OutboxService,
       exchanger as unknown as TokenExchanger,
+      registry as unknown as ToolRegistry,
       loadMcpConfig(process.env),
     );
   });
@@ -54,10 +66,10 @@ describe("ConnectionsService", () => {
   describe("touch", () => {
     it("only bumps lastSeen for a known client", async () => {
       prisma.connection.updateMany.mockResolvedValue({ count: 1 });
-      await service.touch("sub-1", CLAUDE, now);
+      await service.touch("sub-1", CLAUDE, ["openid", "nexus:read"], now);
       expect(prisma.connection.updateMany).toHaveBeenCalledWith({
         where: { userId: "sub-1", clientId: CLAUDE },
-        data: { lastSeen: now },
+        data: { lastSeen: now, lastScopes: "openid nexus:read" },
       });
       expect(prisma.connection.create).not.toHaveBeenCalled();
       expect(outbox.enqueueCommand).not.toHaveBeenCalled();
@@ -67,13 +79,14 @@ describe("ConnectionsService", () => {
       prisma.connection.updateMany.mockResolvedValue({ count: 0 });
       prisma.connection.create.mockResolvedValue(row() as never);
 
-      await service.touch("sub-1", CLAUDE, now);
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], now);
 
       expect(prisma.connection.create).toHaveBeenCalledWith({
         data: {
           userId: "sub-1",
           clientId: CLAUDE,
           status: "PENDING",
+          lastScopes: "nexus:read",
           firstSeen: now,
           lastSeen: now,
         },
@@ -115,12 +128,27 @@ describe("ConnectionsService", () => {
           lastUsedAt: "2026-10-05T09:00:00.000Z",
           activatedAt: null,
           blockedAt: null,
+          permissions: [
+            {
+              scope: "nexus:read",
+              label: "Read your Nexus data",
+              granted: true,
+              enabled: true,
+            },
+            {
+              scope: "todos:write",
+              label: "Create and change your todos",
+              granted: false,
+              enabled: true,
+            },
+          ],
         },
       ],
     });
     expect(prisma.connection.findMany).toHaveBeenCalledWith({
       where: { userId: "sub-1" },
       orderBy: { firstSeen: "desc" },
+      include: { scopeOverrides: true },
     });
   });
 
@@ -134,6 +162,7 @@ describe("ConnectionsService", () => {
       expect(prisma.connection.update).toHaveBeenCalledWith({
         where: { id: ID },
         data: { status: "ACTIVE", activatedAt: now, blockedAt: null },
+        include: { scopeOverrides: true },
       });
       expect(view.status).toBe("ACTIVE");
       expect(exchanger.evict).not.toHaveBeenCalled();
@@ -150,6 +179,7 @@ describe("ConnectionsService", () => {
       expect(prisma.connection.update).toHaveBeenCalledWith({
         where: { id: ID },
         data: { status: "BLOCKED", blockedAt: now },
+        include: { scopeOverrides: true },
       });
       expect(exchanger.evict).toHaveBeenCalledWith("sub-1", CLAUDE);
     });
@@ -163,6 +193,57 @@ describe("ConnectionsService", () => {
         where: { id: ID, userId: "sub-2" },
       });
       expect(prisma.connection.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("setPermission", () => {
+    beforeEach(() => {
+      prisma.connection.findFirst.mockResolvedValue(row() as never);
+    });
+
+    it("switches a permission off and drops the client's cached tokens", async () => {
+      prisma.connection.findUniqueOrThrow.mockResolvedValue(
+        row({ scopeOverrides: [{ scope: "todos:write" }] }) as never,
+      );
+      const view = await service.setPermission(
+        "sub-1",
+        ID,
+        "todos:write",
+        false,
+      );
+      expect(prisma.scopeOverride.upsert).toHaveBeenCalledWith({
+        where: {
+          connectionId_scope: { connectionId: ID, scope: "todos:write" },
+        },
+        create: { connectionId: ID, scope: "todos:write" },
+        update: {},
+      });
+      expect(exchanger.evict).toHaveBeenCalledWith("sub-1", CLAUDE);
+      expect(
+        view.permissions.find((p) => p.scope === "todos:write"),
+      ).toMatchObject({
+        enabled: false,
+      });
+    });
+
+    it("switches it back on", async () => {
+      prisma.connection.findUniqueOrThrow.mockResolvedValue(row() as never);
+      await service.setPermission("sub-1", ID, "todos:write", true);
+      expect(prisma.scopeOverride.deleteMany).toHaveBeenCalledWith({
+        where: { connectionId: ID, scope: "todos:write" },
+      });
+      expect(prisma.scopeOverride.upsert).not.toHaveBeenCalled();
+    });
+
+    it("is a 404 for an unknown permission or someone else's connection", async () => {
+      await expect(
+        service.setPermission("sub-1", ID, "files:delete", false),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      prisma.connection.findFirst.mockResolvedValue(null);
+      await expect(
+        service.setPermission("sub-2", ID, "todos:write", false),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.scopeOverride.upsert).not.toHaveBeenCalled();
     });
   });
 
@@ -188,11 +269,13 @@ describe("ConnectionsService", () => {
     prisma.connection.deleteMany.mockReturnValue({ count: 2 } as never);
     prisma.userState.deleteMany.mockReturnValue({ count: 1 } as never);
     prisma.riskAcknowledgment.deleteMany.mockReturnValue({ count: 1 } as never);
+    prisma.activityLog.deleteMany.mockReturnValue({ count: 4 } as never);
     await expect(service.removeUser("sub-1")).resolves.toBe(2);
     for (const table of [
       prisma.connection,
       prisma.userState,
       prisma.riskAcknowledgment,
+      prisma.activityLog,
     ]) {
       expect(table.deleteMany).toHaveBeenCalledWith({
         where: { userId: "sub-1" },

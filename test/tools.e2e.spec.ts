@@ -13,7 +13,8 @@ import { SIGNING_KEYS } from "../src/auth/token-verifier";
 import { TokenExchanger } from "../src/auth/token-exchange";
 import { ToolRegistry } from "../src/tools/tool-registry";
 import { ApiToolRunner } from "../src/tools/api-tool-runner";
-import { AccessService } from "../src/connections/access.service";
+import { AccessService, type Denial } from "../src/connections/access.service";
+import { ActivityService } from "../src/connections/activity.service";
 import { realmKeys } from "./support/tokens";
 import { todosSpec } from "./fixtures/todos-openapi";
 
@@ -24,6 +25,9 @@ describe("API tools (e2e)", () => {
   let realm: Awaited<ReturnType<typeof realmKeys>>;
   let baseUrl: string;
   const apiCalls: string[] = [];
+  // What the Connected AI page decided (scope -> refusal) and what it logged.
+  const access = { denied: new Map<string, Denial>() };
+  const activity: unknown[] = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
 
@@ -39,7 +43,14 @@ describe("API tools (e2e)", () => {
       .useValue(realm.keys)
       // Notice accepted, connection confirmed: covered in app.e2e and access.service.spec.
       .overrideProvider(AccessService)
-      .useValue({ denial: async () => undefined })
+      .useValue({
+        denial: async (_u: string, _c: string, scope: string) =>
+          access.denied.get(scope),
+        isSwitchedOff: async (_u: string, _c: string, scope: string) =>
+          access.denied.get(scope)?.outcome === "SWITCHED_OFF",
+      })
+      .overrideProvider(ActivityService)
+      .useValue({ record: async (entry: unknown) => void activity.push(entry) })
       .compile();
     app = moduleRef.createNestApplication<NestExpressApplication>();
 
@@ -81,6 +92,8 @@ describe("API tools (e2e)", () => {
   });
 
   beforeEach(() => {
+    access.denied.clear();
+    activity.length = 0;
     apiCalls.length = 0;
     exchangedScopes.length = 0;
     responses.length = 0;
@@ -265,6 +278,101 @@ describe("API tools (e2e)", () => {
       } finally {
         await client.close();
       }
+    });
+  });
+
+  describe("Connected AI page decisions", () => {
+    const create = {
+      name: "todos.create",
+      arguments: { title: "Call the landlord" },
+    };
+
+    it("never challenges for a permission the user switched off, and says so", async () => {
+      access.denied.set("todos:write", {
+        outcome: "SWITCHED_OFF",
+        message: "switched off by the user",
+      });
+      // Read-only token: without the switch this would be a 403 step-up.
+      const client = await connect();
+      try {
+        const result = await client.callTool(create);
+        expect(result.isError).toBe(true);
+        expect((result.content as Array<{ text: string }>)[0]!.text).toBe(
+          "switched off by the user",
+        );
+        expect(responses.every((r) => r.status !== 403)).toBe(true);
+        expect(apiCalls).toEqual([]);
+        expect(exchangedScopes).toEqual([]);
+      } finally {
+        await client.close();
+      }
+      expect(activity).toEqual([
+        expect.objectContaining({
+          tool: "todos.create",
+          outcome: "SWITCHED_OFF",
+        }),
+      ]);
+    });
+
+    it("refuses even a token that carries the scope (Keycloak re-granted it)", async () => {
+      access.denied.set("todos:write", {
+        outcome: "SWITCHED_OFF",
+        message: "switched off by the user",
+      });
+      const client = await connect(
+        { pin: "2026-07-28" },
+        "openid nexus:read todos:write",
+      );
+      try {
+        const result = await client.callTool(create);
+        expect(result.isError).toBe(true);
+        expect(apiCalls).toEqual([]);
+      } finally {
+        await client.close();
+      }
+    });
+
+    it("logs every call with its outcome and status, never its arguments", async () => {
+      const client = await connect({ pin: "2026-07-28" }, "openid nexus:read");
+      try {
+        await client.callTool({
+          name: "todos.list",
+          arguments: { day: "2026-10-04" },
+        });
+        await client.callTool({ name: "todos.get", arguments: { id: "../x" } });
+        await client.callTool({ name: "todos.list", arguments: { nope: 1 } });
+        await expect(client.callTool(create)).rejects.toThrow();
+      } finally {
+        await client.close();
+      }
+      expect(activity).toEqual([
+        {
+          userId: "sub-alice",
+          clientId: expect.any(String),
+          tool: "todos.list",
+          outcome: "OK",
+          status: 200,
+        },
+        {
+          userId: "sub-alice",
+          clientId: expect.any(String),
+          tool: "todos.get",
+          outcome: "INVALID_INPUT",
+        },
+        {
+          userId: "sub-alice",
+          clientId: expect.any(String),
+          tool: "todos.list",
+          outcome: "INVALID_INPUT",
+        },
+        {
+          userId: "sub-alice",
+          clientId: expect.any(String),
+          tool: "todos.create",
+          outcome: "PERMISSION_MISSING",
+        },
+      ]);
+      expect(JSON.stringify(activity)).not.toMatch(/2026-10-04|landlord|nope/);
     });
   });
 });

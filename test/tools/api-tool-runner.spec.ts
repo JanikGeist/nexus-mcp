@@ -92,7 +92,9 @@ describe("ApiToolRunner", () => {
     fetchFn.mockResolvedValue(
       new Response(JSON.stringify([{ title: "Buy milk" }]), { status: 200 }),
     );
-    const result = await runner.run(list!, { day: "2026-10-04" }, auth);
+    const run = await runner.run(list!, { day: "2026-10-04" }, auth);
+    const result = run.result;
+    expect(run).toMatchObject({ outcome: "OK", status: 200 });
 
     expect(exchanger.tokenFor).toHaveBeenCalledWith(auth, "nexus:read");
     const [url, init] = fetchFn.mock.calls[0]!;
@@ -112,8 +114,9 @@ describe("ApiToolRunner", () => {
   });
 
   it("never calls the API for an unsafe id", async () => {
-    const result = await runner.run(get!, { id: ".." }, auth);
-    expect(result.isError).toBe(true);
+    const run = await runner.run(get!, { id: ".." }, auth);
+    expect(run.result.isError).toBe(true);
+    expect(run.outcome).toBe("INVALID_INPUT");
     expect(fetchFn).not.toHaveBeenCalled();
     expect(exchanger.tokenFor).not.toHaveBeenCalled();
   });
@@ -125,7 +128,8 @@ describe("ApiToolRunner", () => {
       }),
     );
     const notFound = await runner.run(get!, { id: ID }, auth);
-    expect(notFound).toEqual({
+    expect(notFound).toMatchObject({ outcome: "API_ERROR", status: 404 });
+    expect(notFound.result).toEqual({
       isError: true,
       content: [
         {
@@ -139,7 +143,8 @@ describe("ApiToolRunner", () => {
       new ScopeNotGrantedError("todos:write"),
     );
     const denied = await runner.run(list!, {}, auth);
-    expect(denied).toEqual({
+    expect(denied.outcome).toBe("PERMISSION_MISSING");
+    expect(denied.result).toEqual({
       isError: true,
       content: [
         {
@@ -161,7 +166,7 @@ describe("ApiToolRunner", () => {
       auth,
     );
 
-    expect(result.isError).toBeUndefined();
+    expect(result.result.isError).toBeUndefined();
     expect(exchanger.tokenFor).toHaveBeenCalledWith(auth, "todos:write");
     const [url, init] = fetchFn.mock.calls[0]!;
     expect((url as URL).href).toBe("https://nexus.test/api/todos");

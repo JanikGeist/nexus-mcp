@@ -8,6 +8,15 @@ import {
   TokenExchanger,
 } from "../auth/token-exchange";
 import type { ApiTool } from "./openapi-tools";
+import type { ActivityOutcome } from "../connections/activity.service";
+
+/** A tool's result plus what the activity log records about it. */
+export interface ToolRun {
+  result: CallToolResult;
+  outcome: ActivityOutcome;
+  /** HTTP status of the Nexus service, when it was called. */
+  status?: number;
+}
 
 /** Longest single string returned to the model; longer free text is cut. */
 export const MAX_STRING_CHARS = 2_000;
@@ -36,14 +45,14 @@ export class ApiToolRunner {
     tool: ApiTool,
     args: Record<string, unknown>,
     auth: AuthInfo | undefined,
-  ): Promise<CallToolResult> {
-    if (!auth) return failure("the request was not authenticated");
+  ): Promise<ToolRun> {
+    if (!auth) return failed("ERROR", "the request was not authenticated");
 
     let url: URL;
     try {
       url = buildUrl(this.config.apiBaseUrl, tool, args);
     } catch (err) {
-      return failure((err as Error).message);
+      return failed("INVALID_INPUT", (err as Error).message);
     }
 
     let token: string;
@@ -54,9 +63,11 @@ export class ApiToolRunner {
         err instanceof ScopeNotGrantedError ||
         err instanceof TokenExchangeError
       ) {
-        if (err instanceof TokenExchangeError)
+        if (err instanceof TokenExchangeError) {
           this.logger.warn(`${tool.name}: ${err.message}`);
-        return failure(err.message);
+          return failed("ERROR", err.message);
+        }
+        return failed("PERMISSION_MISSING", err.message);
       }
       throw err;
     }
@@ -77,22 +88,29 @@ export class ApiToolRunner {
       });
     } catch (err) {
       this.logger.warn(`${tool.name}: ${(err as Error).message}`);
-      return failure("the Nexus service did not answer");
+      return failed("ERROR", "the Nexus service did not answer");
     }
 
+    const status = response.status;
     const text = await response.text();
     if (!response.ok) {
-      return failure(
-        `the Nexus service answered ${response.status}${describeError(text)}`,
+      return failed(
+        "API_ERROR",
+        `the Nexus service answered ${status}${describeError(text)}`,
+        status,
       );
     }
     let data: unknown;
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      return failure("the Nexus service returned something that is not JSON");
+      return failed(
+        "API_ERROR",
+        "the Nexus service returned something that is not JSON",
+        status,
+      );
     }
-    return success(tool.name, data);
+    return { result: success(tool.name, data), outcome: "OK", status };
   }
 }
 
@@ -169,6 +187,18 @@ function success(toolName: string, data: unknown): CallToolResult {
       },
     ],
     structuredContent: { data: value as never, truncated },
+  };
+}
+
+function failed(
+  outcome: ActivityOutcome,
+  message: string,
+  status?: number,
+): ToolRun {
+  return {
+    result: failure(message),
+    outcome,
+    ...(status !== undefined ? { status } : {}),
   };
 }
 

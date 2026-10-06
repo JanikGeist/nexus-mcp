@@ -17,6 +17,7 @@ import {
 import { ConnectionsService } from "./connections/connections.service";
 import { AcknowledgmentService } from "./connections/acknowledgment.service";
 import { AccessService } from "./connections/access.service";
+import { ActivityService } from "./connections/activity.service";
 import { PageController } from "./page/page.controller";
 import { PageRequestGuard } from "./page/page-request.guard";
 import { TokenExchanger } from "./auth/token-exchange";
@@ -60,6 +61,7 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     ConnectionsService,
     AcknowledgmentService,
     AccessService,
+    ActivityService,
     PageRequestGuard,
     UserCleanupConsumer,
   ],
