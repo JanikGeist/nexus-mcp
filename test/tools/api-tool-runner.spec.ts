@@ -121,6 +121,42 @@ describe("ApiToolRunner", () => {
     expect(exchanger.tokenFor).not.toHaveBeenCalled();
   });
 
+  it("passes a Problem Details detail and its field errors on", async () => {
+    fetchFn.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          type: "about:blank",
+          title: "Bad Request",
+          status: 400,
+          detail: "2 fields are invalid",
+          errors: [
+            { field: "title", message: "title should not be empty" },
+            {
+              field: "priority",
+              message: "priority must not be greater than 4",
+            },
+          ],
+        }),
+        {
+          status: 400,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      ),
+    );
+    const run = await runner.run(get!, { id: ID }, auth);
+    expect(run.result).toEqual({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text:
+            "Error: the Nexus service answered 400: 2 fields are invalid " +
+            "(title: title should not be empty; priority: priority must not be greater than 4)",
+        },
+      ],
+    });
+  });
+
   it("turns API errors and missing scopes into isError results", async () => {
     fetchFn.mockResolvedValue(
       new Response(JSON.stringify({ message: "Todo not found" }), {

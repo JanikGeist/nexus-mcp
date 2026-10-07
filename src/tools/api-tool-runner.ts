@@ -243,16 +243,36 @@ function failure(message: string): CallToolResult {
   };
 }
 
+// Problem Details (RFC 9457) first: `detail` is written for people, and a
+// validation problem's `errors` tell the model which argument to fix. The
+// legacy `message` / `error` shapes stay readable for services not yet moved.
 function describeError(text: string): string {
+  let body: Record<string, unknown>;
   try {
-    const body = JSON.parse(text) as { message?: unknown; error?: unknown };
-    const message = Array.isArray(body.message)
-      ? body.message.join("; ")
-      : (body.message ?? body.error);
-    return typeof message === "string" ? `: ${message.slice(0, 300)}` : "";
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object") return "";
+    body = parsed as Record<string, unknown>;
   } catch {
     return "";
   }
+  let message: unknown = body["detail"] ?? body["title"];
+  const errors = body["errors"];
+  if (typeof message === "string" && Array.isArray(errors) && errors.length) {
+    const fields = errors
+      .map((e: { field?: unknown; message?: unknown }) =>
+        typeof e?.field === "string" && typeof e?.message === "string"
+          ? `${e.field}: ${e.message}`
+          : null,
+      )
+      .filter((e): e is string => e !== null);
+    if (fields.length) message = `${message} (${fields.join("; ")})`;
+  }
+  if (message === undefined) {
+    message = Array.isArray(body["message"])
+      ? body["message"].join("; ")
+      : (body["message"] ?? body["error"]);
+  }
+  return typeof message === "string" ? `: ${message.slice(0, 300)}` : "";
 }
 
 /** Caps long strings, then shortens arrays until the serialized result fits. */

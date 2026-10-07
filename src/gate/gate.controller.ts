@@ -7,6 +7,11 @@ import {
   Logger,
   Res,
 } from "@nestjs/common";
+import {
+  PROBLEM_JSON,
+  type ProblemDetails,
+  statusTitle,
+} from "@janikgeist/nexus-http";
 import type { Response } from "express";
 import { jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { MCP_CONFIG } from "../config/config.module";
@@ -35,7 +40,7 @@ export class GateController {
   async verify(
     @Headers() headers: Record<string, string | undefined>,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<void> {
+  ): Promise<ProblemDetails | undefined> {
     const where = `${headers["x-forwarded-method"] ?? "?"} ${headers["x-forwarded-uri"]?.split("?")[0] ?? "?"}`;
 
     const token = /^Bearer\s+(\S+)$/i.exec(headers["authorization"] ?? "")?.[1];
@@ -50,8 +55,7 @@ export class GateController {
       }));
     } catch {
       this.logger.warn(`401 ${where}: invalid token`);
-      res.status(401);
-      return;
+      return deny(res, 401);
     }
 
     const sources = this.config.specSources.filter(
@@ -61,8 +65,7 @@ export class GateController {
       this.logger.warn(
         `403 ${where}: route map not loaded yet (${sources.map((s) => s.name).join(", ")})`,
       );
-      res.status(403);
-      return;
+      return deny(res, 403);
     }
 
     const decision = decide(
@@ -77,7 +80,26 @@ export class GateController {
     );
     if (!decision.allow) {
       this.logger.warn(`403 ${where} (sub ${claims.sub}): ${decision.reason}`);
-      res.status(403);
+      return deny(res, 403);
     }
+    return undefined;
   }
+}
+
+/**
+ * Traefik passes a forwardAuth denial's body on to the caller, so it is a
+ * Problem Details object like every other API error. The reason stays in the
+ * log: telling the caller which rule failed would help probing.
+ */
+function deny(res: Response, status: 401 | 403): ProblemDetails {
+  res.status(status).type(PROBLEM_JSON);
+  return {
+    type: "about:blank",
+    title: statusTitle(status),
+    status,
+    detail:
+      status === 401
+        ? "The access token is missing or invalid"
+        : "This call is not allowed for an AI client",
+  };
 }
