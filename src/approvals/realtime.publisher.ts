@@ -34,7 +34,7 @@ export class RealtimePublisher {
         {
           method: "POST",
           headers: {
-            authorization: `Bearer ${this.tokens.sign()}`,
+            authorization: `Bearer ${this.tokens.sign("nexus-realtime")}`,
             "content-type": "application/json",
           },
           body: JSON.stringify({
