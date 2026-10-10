@@ -18,7 +18,9 @@ The Keycloak side (scope, CIMD client policy, nexus-mcp's own client) is configu
 
 ```bash
 cp .env.example .env      # DB and broker passwords from the nexus-infra .env
-docker compose up -d --build
+docker compose build
+docker compose run --rm --no-deps nexus-mcp npx prisma migrate deploy   # the container doesn't migrate on start
+docker compose up -d
 curl http://mcp.nexus.localhost/health
 ```
 
