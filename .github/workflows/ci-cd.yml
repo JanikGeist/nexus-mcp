@@ -35,6 +35,7 @@ jobs:
       # Migrations run in the container's start command.
       commands: |
         docker compose -f docker-compose.yml build --no-cache
+        docker compose -f docker-compose.yml run --rm --no-deps nexus-mcp npx prisma migrate deploy
         docker compose -f docker-compose.yml up -d --force-recreate
         docker image prune -f
       health-command: docker exec nexus-mcp wget -qO/dev/null http://localhost:3000/health && docker exec mcp-gate wget -qO/dev/null http://localhost:3000/health
