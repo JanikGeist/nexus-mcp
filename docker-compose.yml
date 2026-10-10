@@ -17,8 +17,11 @@ services:
     extra_hosts:
       - "${MCP_KEYCLOAK_HOST:-keycloak.localhost}:host-gateway"
       - "${MCP_API_HOST:-nexus.localhost}:host-gateway"
+    # nexus-edge: Traefik, Keycloak and the other apps. nexus-mcp-backend: its
+    # database and the broker, out of the edge's reach (TKT-126).
     networks:
-      - nexus-net
+      - nexus-edge
+      - nexus-mcp-backend
     # Runs as the image's non-root user with no capabilities and a read-only
     # root filesystem; /tmp is the only writable path.
     cap_drop: [ALL]
@@ -52,8 +55,9 @@ services:
         required: false
     depends_on:
       - nexus-mcp
+    # The edge only: it needs no database or broker.
     networks:
-      - nexus-net
+      - nexus-edge
     # Runs as the image's non-root user with no capabilities and a read-only
     # root filesystem; /tmp is the only writable path.
     cap_drop: [ALL]
@@ -72,8 +76,11 @@ services:
           memory: 128m
           cpus: "0.25"
 
+# Created by nexus-infra (make networks).
 networks:
-  nexus-net:
+  nexus-edge:
+    external: true
+  nexus-mcp-backend:
     external: true
 
 secrets:
