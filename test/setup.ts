@@ -9,3 +9,8 @@ process.env["AMQP_URL"] = "amqp://mcp:test@127.0.0.1:1/nexus";
 // AuthzModule validates these at boot (delegation JWTs to nexus-realtime).
 process.env["INTERNAL_JWT_SECRET"] = "test-secret-at-least-32-bytes-long!!";
 process.env["INTERNAL_JWT_ISSUER"] = "http://auth.localhost";
+// Lets AuthzModule boot; specs that send an identity replace OIDC_CONFIG with
+// createTestOidc() from @janikgeist/nexus-authz/testing (TKT-126).
+process.env["OIDC_ISSUER"] = "http://auth.test/realms/nexus";
+process.env["OIDC_JWKS_URL"] =
+  "http://keycloak.test/realms/nexus/protocol/openid-connect/certs";

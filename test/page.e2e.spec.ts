@@ -7,16 +7,25 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { RISK_NOTICE } from "../src/connections/risk-notice";
+import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
+import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
 
 const ID = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
 const ORIGIN = "https://nexus.test";
 // What Traefik's cookie gate puts on after oauth2-proxy (strip-user-headers first).
-const IDENTITY = {
-  "x-auth-request-user": "sub-alice",
-  "x-auth-request-email": "alice@example.com",
-  "x-auth-request-preferred-username": "alice",
-  "x-auth-request-groups": "role:ROLE_USER",
-};
+let IDENTITY: Record<string, string>;
+let oidc: TestOidc;
+
+// Signed by a local test issuer, verified for real by the guard (TKT-126).
+beforeAll(async () => {
+  oidc = await createTestOidc();
+  IDENTITY = await oidc.headers({
+    userId: "sub-alice",
+    email: "alice@example.com",
+    username: "alice",
+    roles: ["ROLE_USER"],
+  });
+});
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: ID,
@@ -43,6 +52,8 @@ describe("Connected AI page API (e2e)", () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(prisma)
+      .overrideProvider(OIDC_CONFIG)
+      .useValue(oidc.config)
       .compile();
     app = moduleRef.createNestApplication<NestExpressApplication>();
     configureApp(app);
