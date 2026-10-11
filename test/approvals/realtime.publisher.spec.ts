@@ -1,20 +1,14 @@
-import {
-  DelegationTokenService,
-  resolveAuthzOptions,
-} from "@janikgeist/nexus-authz";
+import type { ServiceTokenClient } from "@janikgeist/nexus-authz";
 import { RealtimePublisher } from "../../src/approvals/realtime.publisher";
 import { loadMcpConfig } from "../../src/config/mcp-config";
 
 describe("RealtimePublisher", () => {
-  it("publishes with a token addressed to nexus-realtime", async () => {
+  it("publishes with nexus-mcp's own token for nexus-realtime", async () => {
+    const authHeader = jest
+      .fn()
+      .mockResolvedValue({ authorization: "Bearer service-token" });
     const publisher = new RealtimePublisher(
-      new DelegationTokenService(
-        resolveAuthzOptions({
-          serviceName: "nexus-mcp",
-          secret: "test-secret-at-least-32-bytes-long!!",
-          issuer: "http://auth.test",
-        }),
-      ),
+      { authHeader } as unknown as ServiceTokenClient,
       loadMcpConfig(),
     );
     const fetchFn = jest
@@ -27,12 +21,30 @@ describe("RealtimePublisher", () => {
       status: "PENDING",
     });
 
+    expect(authHeader).toHaveBeenCalledWith("nexus-realtime");
     const [url, init] = fetchFn.mock.calls[0] as [URL, RequestInit];
     expect(url.pathname).toBe("/internal/publish");
-    const auth = (init.headers as Record<string, string>)["authorization"]!;
-    const claims = JSON.parse(
-      Buffer.from(auth.slice(7).split(".")[1]!, "base64url").toString(),
-    ) as { aud: string };
-    expect(claims.aud).toBe("nexus-realtime");
+    expect((init.headers as Record<string, string>)["authorization"]).toBe(
+      "Bearer service-token",
+    );
+  });
+
+  it("stays best effort when no token can be had", async () => {
+    const publisher = new RealtimePublisher(
+      {
+        authHeader: jest.fn().mockRejectedValue(new Error("keycloak down")),
+      } as unknown as ServiceTokenClient,
+      loadMcpConfig(),
+    );
+    const fetchFn = jest.fn();
+    publisher.fetchFn = fetchFn;
+
+    await expect(
+      publisher.approvalChanged("user-1", "approval.created", {
+        approvalId: "a-1",
+        status: "PENDING",
+      }),
+    ).resolves.toBeUndefined();
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });

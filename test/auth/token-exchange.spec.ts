@@ -101,22 +101,38 @@ describe("TokenExchanger", () => {
     expect(String(url)).toBe(
       "https://auth.nexus.test/realms/nexus/protocol/openid-connect/token",
     );
-    expect(Object.fromEntries(init.body as URLSearchParams)).toEqual({
+    const body = init.body as URLSearchParams;
+    expect(Object.fromEntries(body)).toEqual({
       grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
       client_id: "https://mcp.nexus.test/mcp",
       client_secret: "mcp-secret",
       subject_token: "client-token",
       subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
       requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
-      audience: "nexus-api",
+      audience: "nexus-vacations",
       scope: "nexus:read",
     });
+    // nexus-vacations exchanges it again for its calls to nexus-sharing (TKT-125).
+    expect(body.getAll("audience")).toEqual(["nexus-api", "nexus-vacations"]);
 
     expect(await exchanger.tokenFor(auth, "nexus:read")).toBe(token);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     now += 271_000; // inside the 30 s margin before expiry: exchange again
     await exchanger.tokenFor(auth, "nexus:read");
     expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts the API and the delegating services as audiences", async () => {
+    fetchFn.mockImplementation(() =>
+      keycloakAnswers({
+        sub: "sub-1",
+        aud: ["nexus-vacations", "nexus-api"],
+        scope: "nexus:read",
+      }),
+    );
+    await expect(exchanger.tokenFor(auth, "nexus:read")).resolves.toEqual(
+      expect.any(String),
+    );
   });
 
   it("does not ask Keycloak for a scope the client wasn't granted", async () => {
@@ -135,6 +151,11 @@ describe("TokenExchanger", () => {
     [
       "another audience",
       { sub: "sub-1", aud: "https://mcp.nexus.test/mcp", scope: "nexus:read" },
+      /another user or audience/,
+    ],
+    [
+      "an audience beyond the API and the delegating services",
+      { sub: "sub-1", aud: ["nexus-api", "nexus-user"], scope: "nexus:read" },
       /another user or audience/,
     ],
     [

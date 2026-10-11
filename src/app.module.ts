@@ -36,7 +36,7 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     ConfigModule,
     PrismaModule,
     // Delegation JWTs for nexus-realtime's internal publish (approvals banner).
-    AuthzModule.forRoot({ serviceName: "nexus-mcp" }),
+    AuthzModule.forRoot({ serviceName: "nexus-mcp", callsServices: true }),
     MessagingModule.forRoot({
       serviceName: "mcp",
       // Notifications about new connections are written with the connection.

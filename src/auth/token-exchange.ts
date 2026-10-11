@@ -84,16 +84,16 @@ export class TokenExchanger {
         "content-type": "application/x-www-form-urlencoded",
         accept: "application/json",
       },
-      body: new URLSearchParams({
-        grant_type: TOKEN_EXCHANGE,
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-        subject_token: auth.token,
-        subject_token_type: ACCESS_TOKEN,
-        requested_token_type: ACCESS_TOKEN,
-        audience: this.config.apiAudience,
-        scope,
-      }),
+      body: new URLSearchParams([
+        ["grant_type", TOKEN_EXCHANGE],
+        ["client_id", this.config.clientId],
+        ["client_secret", this.config.clientSecret],
+        ["subject_token", auth.token],
+        ["subject_token_type", ACCESS_TOKEN],
+        ["requested_token_type", ACCESS_TOKEN],
+        ...this.audiences().map((a) => ["audience", a]),
+        ["scope", scope],
+      ]),
       signal: AbortSignal.timeout(10_000),
     });
     const body = (await response.json().catch(() => ({}))) as {
@@ -111,9 +111,14 @@ export class TokenExchanger {
     // Defense in depth: the new token must be for the same user and only for the API.
     const claims = decodeJwt(body.access_token);
     const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    const allowed = new Set(this.audiences());
     const granted =
       typeof claims["scope"] === "string" ? claims["scope"].split(" ") : [];
-    if (claims.sub !== userId || !audience.includes(this.config.apiAudience)) {
+    if (
+      claims.sub !== userId ||
+      !audience.includes(this.config.apiAudience) ||
+      audience.some((a) => !a || !allowed.has(a))
+    ) {
       throw new TokenExchangeError(
         "token exchange returned a token for another user or audience",
       );
@@ -137,6 +142,11 @@ export class TokenExchanger {
     for (const key of this.cache.keys()) {
       if (key.startsWith(prefix)) this.cache.delete(key);
     }
+  }
+
+  /** nexus-api, plus the services that exchange the token again for the user. */
+  private audiences(): string[] {
+    return [this.config.apiAudience, ...this.config.delegatingServices];
   }
 
   private prune(): void {

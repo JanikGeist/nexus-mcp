@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { DelegationTokenService } from "@janikgeist/nexus-authz";
+import { ServiceTokenClient } from "@janikgeist/nexus-authz";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig } from "../config/mcp-config";
 
@@ -19,7 +19,7 @@ export class RealtimePublisher {
   fetchFn: typeof fetch = (input, init) => fetch(input, init);
 
   constructor(
-    private readonly tokens: DelegationTokenService,
+    private readonly tokens: ServiceTokenClient,
     @Inject(MCP_CONFIG) private readonly config: McpConfig,
   ) {}
 
@@ -34,7 +34,7 @@ export class RealtimePublisher {
         {
           method: "POST",
           headers: {
-            authorization: `Bearer ${this.tokens.sign("nexus-realtime")}`,
+            ...(await this.tokens.authHeader("nexus-realtime")),
             "content-type": "application/json",
           },
           body: JSON.stringify({
