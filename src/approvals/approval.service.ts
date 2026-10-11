@@ -231,13 +231,17 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   /**
    * Single use: only one caller can turn APPROVED into USED. Returns the
    * stored arguments to run with, or `undefined` if it was used, expired or
-   * cancelled in the meantime.
+   * cancelled in the meantime. `requestHash` is the fingerprint of the request
+   * those arguments make; mcp-gate lets exactly that request through, once.
    */
-  async claim(id: string): Promise<Record<string, unknown> | undefined> {
+  async claim(
+    id: string,
+    requestHash: string | undefined,
+  ): Promise<Record<string, unknown> | undefined> {
     const now = this.now();
     const { count } = await this.prisma.approval.updateMany({
       where: { id, status: "APPROVED", expiresAt: { gt: now } },
-      data: { status: "USED", usedAt: now },
+      data: { status: "USED", usedAt: now, requestHash: requestHash ?? null },
     });
     if (count !== 1) return undefined;
     const row = await this.prisma.approval.findUnique({ where: { id } });

@@ -42,22 +42,32 @@ services:
 
   # Edge check for AI tool calls (TKT-78): Traefik forwardAuth on the *-bearer
   # routers. Same image, own process and container: shares the route-map code
-  # with nexus-mcp, nothing else. Needs no database, broker or outgoing host
-  # mapping (specs and signing keys come over the Docker network).
+  # with nexus-mcp, nothing else. No broker or outgoing host mapping (specs and
+  # signing keys come over the Docker network).
   mcp-gate:
     image: ${MCP_IMAGE:-nexus-mcp:latest}
     container_name: mcp-gate
     restart: unless-stopped
     command: ["node", "dist/src/gate.main"]
-    env_file:
-      - .env
-      - path: .env.local
-        required: false
+    # Only what the gate uses (TKT-130), taken from .env: none of the server's
+    # secrets (client secret, its database user, the broker).
+    environment:
+      PORT: ${PORT:-3000}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:?set KEYCLOAK_ISSUER in .env}
+      KEYCLOAK_JWKS_URL: ${KEYCLOAK_JWKS_URL:-}
+      MCP_CANONICAL_URI: ${MCP_CANONICAL_URI:?set MCP_CANONICAL_URI in .env}
+      MCP_CLIENT_ID: ${MCP_CLIENT_ID:-}
+      MCP_API_AUDIENCE: ${MCP_API_AUDIENCE:-}
+      MCP_API_BASE_URL: ${MCP_API_BASE_URL:?set MCP_API_BASE_URL in .env}
+      MCP_SPEC_SOURCES: ${MCP_SPEC_SOURCES:-}
+      MCP_SPEC_REFRESH_SECONDS: ${MCP_SPEC_REFRESH_SECONDS:-300}
+      MCP_GATE_DATABASE_URL: ${MCP_GATE_DATABASE_URL:?set MCP_GATE_DATABASE_URL in .env (nexus-infra make mysql-mcp-gate)}
     depends_on:
       - nexus-mcp
-    # The edge only: it needs no database or broker.
+    # nexus-mcp-backend for MySQL only: its own user reads the approvals.
     networks:
       - nexus-edge
+      - nexus-mcp-backend
     # Runs as the image's non-root user with no capabilities and a read-only
     # root filesystem; /tmp is the only writable path.
     cap_drop: [ALL]

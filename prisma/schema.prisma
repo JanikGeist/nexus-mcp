@@ -152,8 +152,14 @@ model Approval {
   denyTokenHash    String?   @map("deny_token_hash") @db.Char(64)
   // "browser" or "phone" (ntfy button)
   decidedVia       String?   @map("decided_via") @db.VarChar(16)
+  // sha256 of the exact HTTP request the approved call sends (method, URI,
+  // body), set when it is claimed. mcp-gate lets that request through once.
+  requestHash      String?   @map("request_hash") @db.Char(64)
+  // When mcp-gate let the request through; set once, never cleared (TKT-130).
+  gateConsumedAt   DateTime? @map("gate_consumed_at")
 
   @@index([userId, status])
+  @@index([userId, requestHash])
   @@index([userId, clientId, tool, argsHash])
   @@index([status, expiresAt])
   @@map("approvals")

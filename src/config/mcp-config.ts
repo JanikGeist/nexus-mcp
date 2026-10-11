@@ -175,7 +175,7 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
  * `todos=http://nexus-todos:3000/openapi.json,meals=…` → sources. The public
  * base path is `/api/<name>`, or `name=url@/api/path` to override it.
  */
-function parseSpecSources(
+export function parseSpecSources(
   value: string | undefined,
   problems: string[],
 ): SpecSource[] {
@@ -215,7 +215,7 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function parseUrl(
+export function parseUrl(
   value: string | undefined,
   name: string,
   problems: string[],

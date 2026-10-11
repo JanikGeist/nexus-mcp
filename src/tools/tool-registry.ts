@@ -30,7 +30,10 @@ export class ToolRegistry implements OnModuleInit, OnModuleDestroy {
   /** Replaceable in tests. */
   fetchFn: typeof fetch = (input, init) => fetch(input, init);
 
-  constructor(@Inject(MCP_CONFIG) private readonly config: McpConfig) {}
+  constructor(
+    @Inject(MCP_CONFIG)
+    private readonly config: Pick<McpConfig, "specSources" | "specRefreshMs">,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     if (this.config.specSources.length === 0) return;

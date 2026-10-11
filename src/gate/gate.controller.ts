@@ -5,6 +5,7 @@ import {
   HttpCode,
   Inject,
   Logger,
+  Req,
   Res,
 } from "@nestjs/common";
 import {
@@ -12,33 +13,39 @@ import {
   type ProblemDetails,
   statusTitle,
 } from "@janikgeist/nexus-http";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { MCP_CONFIG } from "../config/config.module";
-import type { McpConfig } from "../config/mcp-config";
 import { SIGNING_KEYS } from "../auth/token-verifier";
+import { requestFingerprint } from "../approvals/request-fingerprint";
 import { ToolRegistry } from "../tools/tool-registry";
+import { GateApprovals } from "./gate-approvals";
+import type { GateConfig } from "./gate-config";
 import { decide } from "./gate-rules";
 
 /**
  * Traefik forwardAuth endpoint of the mcp-gate. Runs behind oauth2-proxy-bearer
  * on the *-bearer routers only, so it sees AI calls and nothing else. 200 lets
- * the request through; 401/403 stop it before the service.
+ * the request through; 401/403 stop it before the service. A sensitive tool's
+ * request passes only once, and only if nexus-mcp claimed the user's approval
+ * for exactly that request (method, URI, body; Traefik forwards the body).
  */
 @Controller()
 export class GateController {
   private readonly logger = new Logger("McpGate");
 
   constructor(
-    @Inject(MCP_CONFIG) private readonly config: McpConfig,
+    @Inject(MCP_CONFIG) private readonly config: GateConfig,
     @Inject(SIGNING_KEYS) private readonly keys: JWTVerifyGetKey,
     private readonly registry: ToolRegistry,
+    private readonly approvals: GateApprovals,
   ) {}
 
   @All("verify")
   @HttpCode(200)
   async verify(
     @Headers() headers: Record<string, string | undefined>,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<ProblemDetails | undefined> {
     const where = `${headers["x-forwarded-method"] ?? "?"} ${headers["x-forwarded-uri"]?.split("?")[0] ?? "?"}`;
@@ -75,12 +82,41 @@ export class GateController {
         host: headers["x-forwarded-host"],
       },
       claims,
-      this.registry.operations(),
+      // The offered tools, by the same rules nexus-mcp lists them with (e.g. no
+      // DELETE that isn't sensitive), not every opted-in operation.
+      this.registry.tools(),
       { clientId: this.config.clientId, host: this.config.apiBaseUrl.host },
     );
     if (!decision.allow) {
       this.logger.warn(`403 ${where} (sub ${claims.sub}): ${decision.reason}`);
       return deny(res, 403);
+    }
+
+    if (decision.operation.sensitive) {
+      const fingerprint = requestFingerprint(
+        headers["x-forwarded-method"] ?? "",
+        headers["x-forwarded-uri"] ?? "",
+        Buffer.isBuffer(req.body) ? req.body : undefined,
+      );
+      let approved: boolean;
+      try {
+        approved = await this.approvals.consume(
+          claims.sub as string,
+          fingerprint,
+        );
+      } catch (err) {
+        // Fail closed: without the approvals table there is no sensitive call.
+        this.logger.error(
+          `403 ${where} (sub ${claims.sub}): approvals unavailable: ${(err as Error).message}`,
+        );
+        return deny(res, 403);
+      }
+      if (!approved) {
+        this.logger.warn(
+          `403 ${where} (sub ${claims.sub}): sensitive call without a claimed approval for this request`,
+        );
+        return deny(res, 403);
+      }
     }
     return undefined;
   }

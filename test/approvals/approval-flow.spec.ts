@@ -56,6 +56,16 @@ describe("ApprovalFlow", () => {
     expect(approvals.create).not.toHaveBeenCalled();
   });
 
+  it("records the fingerprint of the request the stored arguments make", async () => {
+    approvals.findLive.mockResolvedValue(approval("APPROVED"));
+    approvals.claim.mockResolvedValue({ id: TODO });
+    runner.fingerprint.mockReturnValue("f".repeat(64));
+    await flow.gate("sub-1", auth, tool, { id: TODO }, plain);
+    // From the approval's stored arguments, not from the new request.
+    expect(runner.fingerprint).toHaveBeenCalledWith(tool, { id: TODO });
+    expect(approvals.claim).toHaveBeenCalledWith("a-1", "f".repeat(64));
+  });
+
   it("refuses when someone else claimed it first", async () => {
     approvals.findLive.mockResolvedValue(approval("APPROVED"));
     approvals.claim.mockResolvedValue(undefined);
