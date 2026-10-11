@@ -96,6 +96,15 @@ export class ApiToolRunner {
 
     const status = response.status;
     const text = await response.text();
+    if (status === 403 && tool.sensitive) {
+      // mcp-gate refused the approved request (e.g. the approval ran out on
+      // the way): nothing was done, and this approval can't be used again.
+      return failed(
+        "DENIED",
+        "the approval did not take effect, so nothing was done. Ask the user to approve it again, then call this tool again.",
+        status,
+      );
+    }
     if (!response.ok) {
       return failed(
         "API_ERROR",
@@ -236,7 +245,7 @@ export function buildBody(
  */
 function success(toolName: string, data: unknown): CallToolResult {
   const { value, truncated } = fit(data);
-  const json = escapeMarkup(JSON.stringify(value, null, 1));
+  const json = render(value);
   const tag = `nexus-data-${randomBytes(4).toString("hex")}`;
   const note = truncated
     ? "\nThe result was shortened; narrow the filters to see the rest."
@@ -251,6 +260,11 @@ function success(toolName: string, data: unknown): CallToolResult {
       },
     ],
   };
+}
+
+/** The data as it goes into the block: pretty-printed JSON, markup escaped. */
+export function render(value: unknown): string {
+  return escapeMarkup(JSON.stringify(value, null, 1));
 }
 
 /** JSON with the characters that could form markup as unicode escapes. */
@@ -326,13 +340,19 @@ export function fit(data: unknown): { value: unknown; truncated: boolean } {
     }
     return v;
   };
+  // Measured as sent: pretty-printed and escaped, which can be several times
+  // the compact JSON (every <, > and & becomes six characters).
   let value = cap(data);
-  while (JSON.stringify(value).length > MAX_RESULT_CHARS) {
+  while (render(value).length > MAX_RESULT_CHARS) {
     truncated = true;
     if (Array.isArray(value) && value.length > 1) {
       value = value.slice(0, Math.floor(value.length / 2));
     } else {
-      value = JSON.stringify(value).slice(0, MAX_RESULT_CHARS);
+      let text = typeof value === "string" ? value : JSON.stringify(value);
+      while (render(text).length > MAX_RESULT_CHARS) {
+        text = text.slice(0, Math.floor(text.length * 0.8));
+      }
+      value = text;
       break;
     }
   }

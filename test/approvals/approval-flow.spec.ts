@@ -66,6 +66,52 @@ describe("ApprovalFlow", () => {
     expect(approvals.claim).toHaveBeenCalledWith("a-1", "f".repeat(64));
   });
 
+  it("still claims, with no fingerprint, when the stored arguments make no valid request", async () => {
+    approvals.findLive.mockResolvedValue(approval("APPROVED"));
+    approvals.claim.mockResolvedValue({ id: TODO });
+    runner.fingerprint.mockReturnValue(undefined);
+    await expect(
+      flow.gate("sub-1", auth, tool, { id: TODO }, plain),
+    ).resolves.toEqual({ kind: "run", args: { id: TODO } });
+    // The runner then refuses the arguments; the gate could match nothing.
+    expect(approvals.claim).toHaveBeenCalledWith("a-1", undefined);
+  });
+
+  it.each([
+    [
+      "the gate let it through",
+      new Date(),
+      "This action was already carried out after the user approved it. Nothing more was done.",
+    ],
+    [
+      "the gate never let it through",
+      null,
+      "The approved action did not go through, so nothing was done. Ask the user to approve it again, then call this tool again.",
+    ],
+  ])(
+    "answers a retry of a used approval when %s",
+    async (_case, gateConsumedAt, expected) => {
+      approvals.findLatest.mockResolvedValue({
+        id: "a-1",
+        status: "USED",
+        args: { id: TODO },
+        gateConsumedAt,
+      } as never);
+      const gate = await flow.gate(
+        "sub-1",
+        auth,
+        tool,
+        { id: TODO },
+        {
+          urlElicitation: false,
+          retried: true,
+        },
+      );
+      expect(text(gate)).toBe(expected);
+      expect(approvals.claim).not.toHaveBeenCalled();
+    },
+  );
+
   it("refuses when someone else claimed it first", async () => {
     approvals.findLive.mockResolvedValue(approval("APPROVED"));
     approvals.claim.mockResolvedValue(undefined);

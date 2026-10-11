@@ -7,6 +7,7 @@ import {
 import {
   ApiToolRunner,
   MAX_RESULT_CHARS,
+  render,
   buildUrl,
   fit,
 } from "../../src/tools/api-tool-runner";
@@ -170,6 +171,27 @@ describe("ApiToolRunner", () => {
     expect(runner.fingerprint(get!, { id: ".." })).toBeUndefined();
   });
 
+  it("tells the model a refused approved call did nothing and needs a new approval", async () => {
+    fetchFn.mockResolvedValue(
+      new Response(JSON.stringify({ status: 403, detail: "x" }), {
+        status: 403,
+      }),
+    );
+    exchanger.tokenFor.mockResolvedValue("api-token");
+    const run = await runner.run(tool("todos.delete")!, { id: ID }, auth);
+    expect(run).toMatchObject({ outcome: "DENIED", status: 403 });
+    expect((run.result.content[0] as { text: string }).text).toBe(
+      "Error: the approval did not take effect, so nothing was done. Ask the user to approve it again, then call this tool again.",
+    );
+  });
+
+  it("keeps the generic answer for a 403 on a tool that isn't sensitive", async () => {
+    fetchFn.mockResolvedValue(new Response("{}", { status: 403 }));
+    exchanger.tokenFor.mockResolvedValue("api-token");
+    const run = await runner.run(get!, { id: ID }, auth);
+    expect(run.outcome).toBe("API_ERROR");
+  });
+
   it("never calls the API for an unsafe id", async () => {
     const run = await runner.run(get!, { id: ".." }, auth);
     expect(run.result.isError).toBe(true);
@@ -323,5 +345,30 @@ describe("fit", () => {
     expect(JSON.stringify(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
     expect((value as unknown[]).length).toBeGreaterThan(100);
     expect(fit([1, 2])).toEqual({ value: [1, 2], truncated: false });
+  });
+
+  it("measures the text as sent, escaped and pretty-printed", () => {
+    // Each '<' becomes six characters once escaped: the compact JSON fits the
+    // bound, what the model would get does not.
+    const markup = Array.from({ length: 20 }, () => ({
+      title: "<".repeat(1500),
+    }));
+    expect(JSON.stringify(markup).length).toBeLessThan(MAX_RESULT_CHARS);
+    const { value, truncated } = fit(markup);
+    expect(truncated).toBe(true);
+    expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+  });
+
+  it("cuts a single huge value until it fits as sent", () => {
+    const { value, truncated } = fit({
+      a: "<".repeat(1999),
+      b: "&".repeat(1999),
+      c: ">".repeat(1999),
+      d: "<".repeat(1999),
+      e: "<".repeat(1999),
+      f: "<".repeat(1999),
+    });
+    expect(truncated).toBe(true);
+    expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
   });
 });

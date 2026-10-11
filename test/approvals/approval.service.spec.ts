@@ -311,6 +311,18 @@ describe("ApprovalService", () => {
       );
     });
 
+    it("stores no fingerprint when there is none", async () => {
+      prisma.approval.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.approval.findUnique.mockResolvedValue(
+        row({ status: "USED" }) as never,
+      );
+      await service.claim(APPROVAL, undefined);
+      expect(prisma.approval.updateMany).toHaveBeenCalledWith({
+        where: { id: APPROVAL, status: "APPROVED", expiresAt: { gt: NOW } },
+        data: { status: "USED", usedAt: NOW, requestHash: null },
+      });
+    });
+
     it("gives nothing to the second caller", async () => {
       prisma.approval.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(

@@ -137,6 +137,13 @@ export class ApprovalFlow {
       case "APPROVED":
         return this.claim(tool, approval);
       case "USED":
+        // Claimed, but mcp-gate never let the request through: it didn't run.
+        if (approval.gateConsumedAt === null) {
+          return refuse(
+            "The approved action did not go through, so nothing was done. Ask the user to approve it again, then call this tool again.",
+            "DENIED",
+          );
+        }
         return refuse(
           "This action was already carried out after the user approved it. Nothing more was done.",
           "DENIED",
