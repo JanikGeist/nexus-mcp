@@ -109,13 +109,13 @@ export class GateController {
         this.logger.error(
           `403 ${where} (sub ${claims.sub}): approvals unavailable: ${(err as Error).message}`,
         );
-        return deny(res, 403);
+        return deny(res, 403, NO_APPROVAL);
       }
       if (!approved) {
         this.logger.warn(
           `403 ${where} (sub ${claims.sub}): sensitive call without a claimed approval for this request`,
         );
-        return deny(res, 403);
+        return deny(res, 403, NO_APPROVAL);
       }
     }
     return undefined;
@@ -127,15 +127,17 @@ export class GateController {
  * Problem Details object like every other API error. The reason stays in the
  * log: telling the caller which rule failed would help probing.
  */
-function deny(res: Response, status: 401 | 403): ProblemDetails {
+function deny(
+  res: Response,
+  status: 401 | 403,
+  detail = status === 401
+    ? "The access token is missing or invalid"
+    : "This call is not allowed for an AI client",
+): ProblemDetails {
   res.status(status).type(PROBLEM_JSON);
-  return {
-    type: "about:blank",
-    title: statusTitle(status),
-    status,
-    detail:
-      status === 401
-        ? "The access token is missing or invalid"
-        : "This call is not allowed for an AI client",
-  };
+  return { type: "about:blank", title: statusTitle(status), status, detail };
 }
+
+/** The refusal of a sensitive call; says nothing about which check failed. */
+const NO_APPROVAL =
+  "This action needs the user's approval for exactly this request, and there is none (left)";

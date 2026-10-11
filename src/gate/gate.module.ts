@@ -1,11 +1,11 @@
 import { Module } from "@nestjs/common";
 import { MCP_CONFIG } from "../config/config.module";
 import { SIGNING_KEYS, remoteSigningKeys } from "../auth/token-verifier";
-import { HealthController } from "../health/health.controller";
 import { ToolRegistry } from "../tools/tool-registry";
 import { GateApprovals } from "./gate-approvals";
 import { loadGateConfig, type GateConfig } from "./gate-config";
 import { GateController } from "./gate.controller";
+import { GateHealthController } from "./gate-health.controller";
 
 /**
  * The mcp-gate: its own process and container, sharing only code with the MCP
@@ -15,7 +15,7 @@ import { GateController } from "./gate.controller";
  * the realm's signing keys.
  */
 @Module({
-  controllers: [GateController, HealthController],
+  controllers: [GateController, GateHealthController],
   providers: [
     { provide: MCP_CONFIG, useFactory: () => loadGateConfig() },
     {

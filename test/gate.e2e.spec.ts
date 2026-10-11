@@ -10,6 +10,9 @@ import { todosSpec } from "./fixtures/todos-openapi";
 import { GateApprovals } from "../src/gate/gate-approvals";
 import { configureGate } from "../src/gate/gate.setup";
 import { requestFingerprint } from "../src/approvals/request-fingerprint";
+import { ApiToolRunner, buildUrl } from "../src/tools/api-tool-runner";
+import { buildApiTools } from "../src/tools/openapi-tools";
+import { loadMcpConfig } from "../src/config/mcp-config";
 
 const TODO = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
 
@@ -18,6 +21,10 @@ class FakeApprovals {
   claimed = new Map<string, string[]>();
   asked: Array<{ userId: string; hash: string }> = [];
   down = false;
+  readable = true;
+  async check(): Promise<boolean> {
+    return this.readable;
+  }
   async consume(userId: string, hash: string): Promise<boolean> {
     this.asked.push({ userId, hash });
     if (this.down) throw new Error("connect ECONNREFUSED");
@@ -141,7 +148,12 @@ describe("mcp-gate (e2e)", () => {
     });
 
     it("refuses a sensitive call nexus-mcp claimed no approval for", async () => {
-      await forward(await writer(), "DELETE", deleteUri).expect(403);
+      const res = await forward(await writer(), "DELETE", deleteUri).expect(
+        403,
+      );
+      expect(res.body.detail).toBe(
+        "This action needs the user's approval for exactly this request, and there is none (left)",
+      );
       expect(approvals.asked).toEqual([
         {
           userId: "sub-alice",
@@ -186,6 +198,79 @@ describe("mcp-gate (e2e)", () => {
         requestFingerprint("DELETE", deleteUri, undefined),
       ]);
       await forward(await writer(), "DELETE", deleteUri).expect(403);
+    });
+
+    it("agrees with nexus-mcp's fingerprint for a request with a query and an encoded query value", async () => {
+      // A sensitive tool with a string path value and query parameters, which
+      // today's tools don't have: claimed as the runner fingerprints it,
+      // forwarded as the runner sends it. (An encoded *path* is refused before
+      // any approval is looked at, by design; the query is hashed as sent.)
+      const spec = todosSpec() as {
+        paths: Record<string, Record<string, Record<string, unknown>>>;
+      };
+      spec.paths["/archive/{name}"] = {
+        delete: {
+          parameters: [
+            {
+              name: "name",
+              in: "path",
+              required: true,
+              schema: { type: "string", pattern: "^[a-z-]+$" },
+            },
+            { name: "force", in: "query", schema: { type: "boolean" } },
+            { name: "note", in: "query", schema: { type: "string" } },
+          ],
+          "x-mcp": {
+            name: "archive_delete",
+            description: "Deletes an archive.",
+            scope: "todos:write",
+            sensitive: true,
+            preview: { path: "/api/todos/archive/{name}", title: "name" },
+          },
+        },
+      };
+      const source = {
+        name: "todos",
+        specUrl: new URL("http://nexus-todos:3000/openapi.json"),
+        basePath: "/api/todos",
+      };
+      const tool = buildApiTools(source, spec, []).find(
+        (t) => t.name === "todos.archive_delete",
+      )!;
+      const args = { name: "old-stuff", force: true, note: "a b&c" };
+      const runner = new ApiToolRunner(
+        loadMcpConfig({ ...process.env, MCP_CLIENT_SECRET: "s" }),
+        {} as never,
+      );
+      const url = buildUrl(new URL("https://nexus.test"), tool, args);
+      approvals.claimed.set("sub-alice", [runner.fingerprint(tool, args)!]);
+
+      const moduleRef = await Test.createTestingModule({
+        imports: [GateModule],
+      })
+        .overrideProvider(SIGNING_KEYS)
+        .useValue(app.get(SIGNING_KEYS))
+        .overrideProvider(GateApprovals)
+        .useValue(approvals)
+        .compile();
+      const other = moduleRef.createNestApplication();
+      other.get(ToolRegistry).fetchFn = async () =>
+        new Response(JSON.stringify(spec));
+      await other.init();
+      try {
+        expect(`${url.pathname}${url.search}`).toBe(
+          "/api/todos/archive/old-stuff?force=true&note=a+b%26c",
+        );
+        await request(other.getHttpServer())
+          .get("/verify")
+          .set("Authorization", `Bearer ${await writer()}`)
+          .set("X-Forwarded-Method", "DELETE")
+          .set("X-Forwarded-Uri", `${url.pathname}${url.search}`)
+          .set("X-Forwarded-Host", "nexus.test")
+          .expect(200);
+      } finally {
+        await other.close();
+      }
     });
 
     it("needs no approval for a tool that isn't sensitive", async () => {
@@ -254,9 +339,17 @@ describe("mcp-gate (e2e)", () => {
     }
   });
 
-  it("serves /health", async () => {
+  it("serves /health, 503 while the approvals can't be read", async () => {
     await request(app.getHttpServer())
       .get("/health")
       .expect(200, { status: "ok" });
+    approvals.readable = false;
+    try {
+      await request(app.getHttpServer())
+        .get("/health")
+        .expect(503, { status: "approvals unavailable" });
+    } finally {
+      approvals.readable = true;
+    }
   });
 });
