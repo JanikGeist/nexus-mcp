@@ -244,12 +244,14 @@ export function buildBody(
  * `structuredContent` until the tools have output schemas (TKT-180).
  */
 function success(toolName: string, data: unknown): CallToolResult {
-  const { value, truncated } = fit(data);
+  const { value, truncated, paged } = fit(data);
   const json = render(value);
   const tag = `nexus-data-${randomBytes(4).toString("hex")}`;
-  const note = truncated
-    ? "\nThe result was shortened; narrow the filters to see the rest."
-    : "";
+  const note = paged
+    ? "\nThe page was shortened to fit; pass nextCursor as cursor for the rest."
+    : truncated
+      ? "\nThe result was shortened; narrow the filters to see the rest."
+      : "";
   return {
     content: [
       {
@@ -326,9 +328,19 @@ function describeError(text: string): string {
   return typeof message === "string" ? `: ${message.slice(0, 300)}` : "";
 }
 
-/** Caps long strings, then shortens arrays until the serialized result fits. */
-export function fit(data: unknown): { value: unknown; truncated: boolean } {
+/**
+ * Caps long strings, then shortens arrays until the serialized result fits.
+ * A `{ items, nextCursor }` page (TKT-128) is shortened by its items, and its
+ * nextCursor moved to the last item kept: the services' cursor is that item's
+ * id, so the next call continues exactly where this result ends.
+ */
+export function fit(data: unknown): {
+  value: unknown;
+  truncated: boolean;
+  paged: boolean;
+} {
   let truncated = false;
+  let paged = false;
   const cap = (v: unknown): unknown => {
     if (typeof v === "string" && v.length > MAX_STRING_CHARS) {
       truncated = true;
@@ -347,6 +359,10 @@ export function fit(data: unknown): { value: unknown; truncated: boolean } {
     truncated = true;
     if (Array.isArray(value) && value.length > 1) {
       value = value.slice(0, Math.floor(value.length / 2));
+    } else if (isPage(value)) {
+      const items = value.items.slice(0, Math.floor(value.items.length / 2));
+      value = { ...value, items, nextCursor: items[items.length - 1]!.id };
+      paged = true;
     } else {
       let text = typeof value === "string" ? value : JSON.stringify(value);
       while (render(text).length > MAX_RESULT_CHARS) {
@@ -356,5 +372,24 @@ export function fit(data: unknown): { value: unknown; truncated: boolean } {
       break;
     }
   }
-  return { value, truncated };
+  return { value, truncated, paged };
+}
+
+/** A page whose items carry the ids its cursor is made of, with more than one item. */
+function isPage(
+  value: unknown,
+): value is { items: { id: string }[]; nextCursor: unknown } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { items } = value as { items?: unknown };
+  return (
+    "nextCursor" in value &&
+    Array.isArray(items) &&
+    items.length > 1 &&
+    items.every(
+      (i) =>
+        !!i &&
+        typeof i === "object" &&
+        typeof (i as { id?: unknown }).id === "string",
+    )
+  );
 }

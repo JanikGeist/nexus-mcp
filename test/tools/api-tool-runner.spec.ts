@@ -132,6 +132,31 @@ describe("ApiToolRunner", () => {
     expect(JSON.parse(json!)).toEqual([{ title: hostile }]);
   });
 
+  it("tells the model how to continue a page it had to shorten", async () => {
+    const items = Array.from({ length: 200 }, (_, i) => ({
+      id: `todo-${i}`,
+      description: "Some notes ".repeat(20),
+    }));
+    fetchFn.mockResolvedValue(
+      new Response(JSON.stringify({ items, nextCursor: "todo-199" }), {
+        status: 200,
+      }),
+    );
+    const text = (
+      (await runner.run(list!, {}, auth)).result.content[0] as { text: string }
+    ).text;
+    const [, , json] =
+      /^<(nexus-data-[0-9a-f]{8}) tool="todos.list">\n([\s\S]*)\n<\/\1>\n/.exec(
+        text,
+      )!;
+    const page = JSON.parse(json!) as {
+      items: { id: string }[];
+      nextCursor: string;
+    };
+    expect(page.nextCursor).toBe(page.items.at(-1)!.id);
+    expect(text).toMatch(/pass nextCursor as cursor for the rest\.$/);
+  });
+
   it("uses a new tag name for every response", async () => {
     fetchFn.mockImplementation(async () => new Response("[]", { status: 200 }));
     const tagOf = async () =>
@@ -335,6 +360,7 @@ describe("fit", () => {
     expect(fit({ a: "x".repeat(5000) })).toEqual({
       value: { a: `${"x".repeat(2000)}…` },
       truncated: true,
+      paged: false,
     });
     const big = Array.from({ length: 1000 }, (_, i) => ({
       i,
@@ -344,7 +370,11 @@ describe("fit", () => {
     expect(truncated).toBe(true);
     expect(JSON.stringify(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
     expect((value as unknown[]).length).toBeGreaterThan(100);
-    expect(fit([1, 2])).toEqual({ value: [1, 2], truncated: false });
+    expect(fit([1, 2])).toEqual({
+      value: [1, 2],
+      truncated: false,
+      paged: false,
+    });
   });
 
   it("measures the text as sent, escaped and pretty-printed", () => {
@@ -357,6 +387,34 @@ describe("fit", () => {
     const { value, truncated } = fit(markup);
     expect(truncated).toBe(true);
     expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+  });
+
+  it("shortens a { items, nextCursor } page by its items and moves the cursor", () => {
+    const todo = (i: number) => ({
+      id: `todo-${i}`,
+      title: `Call the dentist ${i}`,
+      description: "Some notes ".repeat(20),
+    });
+    const page = {
+      items: Array.from({ length: 200 }, (_, i) => todo(i)),
+      nextCursor: "todo-199",
+    };
+    const { value, truncated, paged } = fit(page);
+    const fitted = value as { items: { id: string }[]; nextCursor: string };
+    expect(truncated).toBe(true);
+    expect(paged).toBe(true);
+    expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    expect(fitted.items.length).toBeGreaterThan(10);
+    // The next call starts right after the last item shown.
+    expect(fitted.nextCursor).toBe(fitted.items.at(-1)!.id);
+    expect(fitted.items.map((t) => t.id)).toEqual(
+      page.items.slice(0, fitted.items.length).map((t) => t.id),
+    );
+  });
+
+  it("leaves a page that fits, including its last-page null cursor, alone", () => {
+    const page = { items: [{ id: "a" }, { id: "b" }], nextCursor: null };
+    expect(fit(page)).toEqual({ value: page, truncated: false, paged: false });
   });
 
   it("cuts a single huge value until it fits as sent", () => {
