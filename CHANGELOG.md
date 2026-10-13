@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Published under the Apache License 2.0, with NOTICE, SECURITY.md, CONTRIBUTING.md, a README and this changelog
+
+### Changed
+
+- Calls to other services use Keycloak service-account tokens with one audience per target, instead of a shared HMAC secret; exchanged tokens also address nexus-vacations
+- NestJS 11 on Express 5
+- The container runs as a non-root user with tini, a healthcheck and no capabilities; migrations run once as a one-off container, not on start
+- Joins `nexus-edge` and its own backend network instead of the flat `nexus-net`
+- CI runs the shared workflows from nexus-packages, with a blocking dependency audit
+
+### Fixed
+
+- Honest answers when the gate refuses an approved call
+- A `{ items, nextCursor }` page that is too long is shortened by its items
+
+### Security
+
+- Every user request is authenticated by verifying the Keycloak access token Traefik passes on (`X-Auth-Request-Access-Token`) against the realm's keys, instead of trusting the forwarded headers
+- mcp-gate lets a sensitive call through only with the user's approval for exactly that request, once
+- Tool data can't close its untrusted-data block
+
+## [1.2.0] - 2026-10-08
+
+### Added
+
+- RFC 9457 Problem Details for the page API, the gate and tool errors
+
+### Changed
+
+- Lint, format and tsconfig from the shared preset
+
+## [1.1.0] - 2026-10-06
+
+### Added
+
+- AI approvals for sensitive actions
+- One approval for a batch of items
+- Tell the user what else an approved call changes
+- Approve or deny an AI action from the phone
+
+## [1.0.0] - 2026-10-06
+
+### Added
+
+- Initial release
+- Nexus-mcp: OAuth-protected MCP endpoint with nexus.whoami
+- Tools from the services' OpenAPI documents with token exchange
+- Mcp-gate: edge check for AI tool calls
+- Write tools with step-up permission
+- Arrays of flat objects as tool input
+- Confirm, disconnect and accept terms for AI connections
+- Permission switches and an activity log for AI connections
+
+### Changed
+
+- Meals as a tool source in the example config
+- Vacations as a tool source in the example config
+
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/JanikGeist/nexus-mcp/releases/tag/v1.0.0
