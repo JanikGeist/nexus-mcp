@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-10-18
+
 ### Added
 
 - Published under the Apache License 2.0, with NOTICE, SECURITY.md, CONTRIBUTING.md, a README and this changelog
@@ -66,7 +68,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/JanikGeist/nexus-mcp/releases/tag/v1.0.0
