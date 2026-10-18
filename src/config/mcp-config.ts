@@ -28,6 +28,12 @@ export interface McpConfig {
   clientSecret: string;
   /** Audience of exchanged tokens; only oauth2-proxy-bearer accepts it. */
   apiAudience: string;
+  /**
+   * Services that act as the user in turn (they exchange the token again for a
+   * call to another service, e.g. nexus-vacations → nexus-sharing). Keycloak only
+   * lets a service exchange a token addressed to it, so these are audiences too.
+   */
+  delegatingServices: string[];
   /** How often the services' OpenAPI documents are reloaded. */
   specRefreshMs: number;
   /** Token exchanges per user and minute (cache misses only). */
@@ -155,6 +161,10 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     clientId: env["MCP_CLIENT_ID"] || canonicalUri.href,
     clientSecret,
     apiAudience: env["MCP_API_AUDIENCE"] || "nexus-api",
+    delegatingServices:
+      env["MCP_DELEGATING_SERVICES"] === undefined
+        ? ["nexus-vacations"]
+        : list(env["MCP_DELEGATING_SERVICES"]),
     specRefreshMs: specRefreshSeconds * 1000,
     exchangesPerMinute,
     realtimeUrl,
