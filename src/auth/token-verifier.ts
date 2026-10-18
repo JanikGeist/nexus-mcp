@@ -13,7 +13,9 @@ import type { McpConfig } from "../config/mcp-config";
 /** The realm's signing keys (a remote JWKS, cached and refreshed by jose). Tests provide a local key set. */
 export const SIGNING_KEYS = Symbol("SIGNING_KEYS");
 
-export function remoteSigningKeys(config: McpConfig): JWTVerifyGetKey {
+export function remoteSigningKeys(
+  config: Pick<McpConfig, "jwksUrl">,
+): JWTVerifyGetKey {
   return createRemoteJWKSet(config.jwksUrl);
 }
 

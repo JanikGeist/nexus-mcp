@@ -63,7 +63,8 @@ export class ApprovalFlow {
         tool,
         args,
       );
-      if (latest && latest.status !== "PENDING") return this.answer(latest);
+      if (latest && latest.status !== "PENDING")
+        return this.answer(tool, latest);
     }
 
     let approval = await this.approvals.findLive(
@@ -72,7 +73,7 @@ export class ApprovalFlow {
       tool,
       args,
     );
-    if (approval?.status === "APPROVED") return this.claim(approval);
+    if (approval?.status === "APPROVED") return this.claim(tool, approval);
 
     if (!approval) {
       const items = await this.readItems(tool, args, auth);
@@ -124,15 +125,25 @@ export class ApprovalFlow {
         "APPROVAL_NEEDED",
       );
     }
-    return decided ? this.answer(decided) : refusal("CANCELLED");
+    return decided ? this.answer(tool, decided) : refusal("CANCELLED");
   }
 
   /** The answer for an approval the user already decided (or that ran out). */
-  private answer(approval: Approval): Promise<ApprovalGate> | ApprovalGate {
+  private answer(
+    tool: ApiTool,
+    approval: Approval,
+  ): Promise<ApprovalGate> | ApprovalGate {
     switch (approval.status) {
       case "APPROVED":
-        return this.claim(approval);
+        return this.claim(tool, approval);
       case "USED":
+        // Claimed, but mcp-gate never let the request through: it didn't run.
+        if (approval.gateConsumedAt === null) {
+          return refuse(
+            "The approved action did not go through, so nothing was done. Ask the user to approve it again, then call this tool again.",
+            "DENIED",
+          );
+        }
         return refuse(
           "This action was already carried out after the user approved it. Nothing more was done.",
           "DENIED",
@@ -142,8 +153,18 @@ export class ApprovalFlow {
     }
   }
 
-  private async claim(approval: Approval): Promise<ApprovalGate> {
-    const args = await this.approvals.claim(approval.id);
+  /**
+   * Claims the approval and records the fingerprint of the request its stored
+   * arguments make, which mcp-gate then lets through once.
+   */
+  private async claim(
+    tool: ApiTool,
+    approval: Approval,
+  ): Promise<ApprovalGate> {
+    const args = await this.approvals.claim(
+      approval.id,
+      this.runner.fingerprint(tool, approval.args as Record<string, unknown>),
+    );
     if (!args) {
       return refuse(
         "This approval was already used or has expired, so nothing more was done. Ask the user whether to try again.",

@@ -14,3 +14,6 @@ process.env["AMQP_URL"] = "amqp://mcp:test@127.0.0.1:1/nexus";
 process.env["OIDC_ISSUER"] = "http://auth.test/realms/nexus";
 process.env["OIDC_JWKS_URL"] =
   "http://keycloak.test/realms/nexus/protocol/openid-connect/certs";
+// mcp-gate's own database user (TKT-130); gate tests replace GateApprovals.
+process.env["MCP_GATE_DATABASE_URL"] =
+  "mysql://nexus_mcp_gate:test@127.0.0.1:1/nexus_mcp";

@@ -292,15 +292,17 @@ describe("ApprovalService", () => {
   });
 
   describe("claim", () => {
-    it("turns APPROVED into USED once and hands out the stored arguments", async () => {
+    it("turns APPROVED into USED once, records the request, and hands out the stored arguments", async () => {
       prisma.approval.updateMany.mockResolvedValueOnce({ count: 1 });
       prisma.approval.findUnique.mockResolvedValue(
         row({ status: "USED" }) as never,
       );
-      await expect(service.claim(APPROVAL)).resolves.toEqual({ id: TODO });
+      await expect(service.claim(APPROVAL, "a".repeat(64))).resolves.toEqual({
+        id: TODO,
+      });
       expect(prisma.approval.updateMany).toHaveBeenCalledWith({
         where: { id: APPROVAL, status: "APPROVED", expiresAt: { gt: NOW } },
-        data: { status: "USED", usedAt: NOW },
+        data: { status: "USED", usedAt: NOW, requestHash: "a".repeat(64) },
       });
       expect(realtime.approvalChanged).toHaveBeenCalledWith(
         "sub-1",
@@ -309,9 +311,23 @@ describe("ApprovalService", () => {
       );
     });
 
+    it("stores no fingerprint when there is none", async () => {
+      prisma.approval.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.approval.findUnique.mockResolvedValue(
+        row({ status: "USED" }) as never,
+      );
+      await service.claim(APPROVAL, undefined);
+      expect(prisma.approval.updateMany).toHaveBeenCalledWith({
+        where: { id: APPROVAL, status: "APPROVED", expiresAt: { gt: NOW } },
+        data: { status: "USED", usedAt: NOW, requestHash: null },
+      });
+    });
+
     it("gives nothing to the second caller", async () => {
       prisma.approval.updateMany.mockResolvedValueOnce({ count: 0 });
-      await expect(service.claim(APPROVAL)).resolves.toBeUndefined();
+      await expect(
+        service.claim(APPROVAL, "a".repeat(64)),
+      ).resolves.toBeUndefined();
       expect(realtime.approvalChanged).not.toHaveBeenCalled();
     });
   });
