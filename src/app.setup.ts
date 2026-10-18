@@ -1,6 +1,7 @@
 import { ValidationPipe } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import {
+  applyRuntimeDefaults,
   ProblemDetailsFilter,
   problemValidationExceptionFactory,
 } from "@janikgeist/nexus-http";
@@ -12,6 +13,7 @@ import { mountMcp } from "./mcp/mcp.http";
  * the MCP routes go onto Express ahead of Nest's own routes and body parser.
  */
 export function configureApp(app: NestExpressApplication): void {
+  applyRuntimeDefaults(app);
   // Behind Traefik: the client IP and scheme come from X-Forwarded-*.
   app.set("trust proxy", 1);
   // The bearer token is the only credential; no framework banner needed.

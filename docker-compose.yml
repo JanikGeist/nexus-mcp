@@ -19,6 +19,14 @@ services:
       - "${MCP_API_HOST:-nexus.localhost}:host-gateway"
     networks:
       - nexus-net
+    # Runs as the image's non-root user with no capabilities and a read-only
+    # root filesystem; /tmp is the only writable path.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     logging:
       options:
         max-size: "20m"
@@ -46,6 +54,14 @@ services:
       - nexus-mcp
     networks:
       - nexus-net
+    # Runs as the image's non-root user with no capabilities and a read-only
+    # root filesystem; /tmp is the only writable path.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
     logging:
       options:
         max-size: "20m"
