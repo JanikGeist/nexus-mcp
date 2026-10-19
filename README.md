@@ -53,8 +53,25 @@ npm run lint:check && npm run typecheck && npm run format:check && npm test
 ```
 
 The same checks run in CI on every pull request. `test/app.e2e.spec.ts` drives
-the endpoint with the official MCP client SDK in both protocol revisions; the
+the endpoint with the official MCP client SDK in both protocol revisions; these
 tests need no database or broker.
+
+```bash
+npm run test:integration
+```
+
+The integration suites in `test/integration` need Docker: they start MySQL and
+RabbitMQ (the production images) with
+[`@janikgeist/nexus-testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
+and run the real app against them, with the push to nexus-realtime replaced by a
+stand-in. They check every route of the Connected AI page API against another
+user's connection, approvals and activity (404, nothing changed or shown), the
+page API's own rules (a change only from the platform's origin, never a bearer
+token), and that a phone approval token works once. The mcp-gate runs with
+exactly the MySQL rights `scripts/mysql-mcp-gate.sh` in nexus-infra gives it: it
+lets an approved request through once and can't read or change anything else.
+They also check that the migrations apply as a production service user and match
+`schema.prisma`, and the user cleanup. CI runs them in their own job.
 
 ## Configuration
 
