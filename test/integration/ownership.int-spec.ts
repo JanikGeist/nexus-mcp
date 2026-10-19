@@ -185,6 +185,25 @@ const OWN: Array<{
   },
 ];
 
+/**
+ * Rows in a stable order, nested includes too: MySQL returns rows without an
+ * ORDER BY in no particular order, so a before/after comparison must not
+ * depend on it.
+ */
+function stable(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .map(stable)
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }
+  if (value === null || typeof value !== "object" || value instanceof Date) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [key, stable(inner)]),
+  );
+}
+
 describe("Connected AI page API (real MySQL)", () => {
   let it_: IntegrationApp;
   let w: World;
@@ -203,17 +222,19 @@ describe("Connected AI page API (real MySQL)", () => {
   }
 
   /** Everything of Alice's, as stored. */
-  const aliceRows = () =>
-    Promise.all([
-      it_.prisma.connection.findMany({
-        where: { userId: ALICE },
-        include: { scopeOverrides: true },
-      }),
-      it_.prisma.approval.findMany({ where: { userId: ALICE } }),
-      it_.prisma.activityLog.findMany({ where: { userId: ALICE } }),
-      it_.prisma.riskAcknowledgment.findMany({ where: { userId: ALICE } }),
-      it_.prisma.userState.findMany({ where: { userId: ALICE } }),
-    ]);
+  const aliceRows = async () =>
+    stable(
+      await Promise.all([
+        it_.prisma.connection.findMany({
+          where: { userId: ALICE },
+          include: { scopeOverrides: true },
+        }),
+        it_.prisma.approval.findMany({ where: { userId: ALICE } }),
+        it_.prisma.activityLog.findMany({ where: { userId: ALICE } }),
+        it_.prisma.riskAcknowledgment.findMany({ where: { userId: ALICE } }),
+        it_.prisma.userState.findMany({ where: { userId: ALICE } }),
+      ]),
+    );
 
   function expectNoLeak(text: string, sent: string): void {
     for (const value of [w.connection, w.approval, w.approveToken]) {
