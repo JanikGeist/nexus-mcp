@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- Updated body-parser, multer and @nestjs/platform-express to fix denial-of-service advisories; zod 4.6.7 fixes unbounded memory use when validating oversized collections
+
 ## [1.3.0] - 2026-10-18
 
 ### Added
