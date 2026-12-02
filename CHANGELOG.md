@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Approvals, with the arguments the AI sent, are deleted 30 days after they were used, denied, cancelled or expired
+
 ## [1.4.0] - 2026-12-02
 
 ### Changed
