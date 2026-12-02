@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-02
+
 ### Changed
 
 - Broker messages are handled once: a consumer's database changes and the record that it handled the message commit in one transaction, and at most two are handled at a time
@@ -80,7 +82,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.1.0...v1.2.0
