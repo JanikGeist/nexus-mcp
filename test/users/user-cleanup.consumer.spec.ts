@@ -36,10 +36,12 @@ describe("UserCleanupConsumer", () => {
   });
 
   it("removes the user's connections", async () => {
+    const tx = { name: "tx" };
     await definition.handle({
       data: { userId: "sub-1" },
-    } as ReceivedMessage<UserDeleted>);
-    expect(connections.removeUser).toHaveBeenCalledWith("sub-1");
+      tx,
+    } as unknown as ReceivedMessage<UserDeleted>);
+    expect(connections.removeUser).toHaveBeenCalledWith(tx, "sub-1");
   });
 
   it("parks an event without a userId", () => {

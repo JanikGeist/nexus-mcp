@@ -4,6 +4,7 @@ import {
   MessageConsumers,
   PoisonMessageError,
 } from "@janikgeist/nexus-messaging";
+import type { Prisma } from "@prisma/client";
 import { ConnectionsService } from "../connections/connections.service";
 
 /** Published by nexus-user after an admin deleted a user. */
@@ -25,12 +26,12 @@ export class UserCleanupConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.consumers.register<UserDeleted>({
+    await this.consumers.register<UserDeleted, Prisma.TransactionClient>({
       purpose: "user-cleanup",
       bindings: [{ exchange: EVENTS_EXCHANGE, routingKey: USER_DELETED }],
       validate: toUserDeleted,
-      handle: async ({ data }) => {
-        const removed = await this.connections.removeUser(data.userId);
+      handle: async ({ data, tx }) => {
+        const removed = await this.connections.removeUser(tx, data.userId);
         this.logger.log(
           `user ${data.userId} deleted: removed ${removed} connection(s)`,
         );

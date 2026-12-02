@@ -277,7 +277,7 @@ describe("ConnectionsService", () => {
     prisma.riskAcknowledgment.deleteMany.mockReturnValue({ count: 1 } as never);
     prisma.activityLog.deleteMany.mockReturnValue({ count: 4 } as never);
     prisma.approval.deleteMany.mockReturnValue({ count: 1 } as never);
-    await expect(service.removeUser("sub-1")).resolves.toBe(2);
+    await expect(service.removeUser(prisma, "sub-1")).resolves.toBe(2);
     for (const table of [
       prisma.connection,
       prisma.userState,

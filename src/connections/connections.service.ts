@@ -201,14 +201,16 @@ export class ConnectionsService {
   }
 
   /** Forgets every connection and setting of a deleted user. */
-  async removeUser(userId: string): Promise<number> {
-    const [{ count }] = await this.prisma.$transaction([
-      this.prisma.connection.deleteMany({ where: { userId } }),
-      this.prisma.userState.deleteMany({ where: { userId } }),
-      this.prisma.riskAcknowledgment.deleteMany({ where: { userId } }),
-      this.prisma.activityLog.deleteMany({ where: { userId } }),
-      this.prisma.approval.deleteMany({ where: { userId } }),
-    ]);
+  /** Runs in the cleanup message's transaction. */
+  async removeUser(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<number> {
+    const { count } = await tx.connection.deleteMany({ where: { userId } });
+    await tx.userState.deleteMany({ where: { userId } });
+    await tx.riskAcknowledgment.deleteMany({ where: { userId } });
+    await tx.activityLog.deleteMany({ where: { userId } });
+    await tx.approval.deleteMany({ where: { userId } });
     return count;
   }
 
