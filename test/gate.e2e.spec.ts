@@ -339,6 +339,52 @@ describe("mcp-gate (e2e)", () => {
     }
   });
 
+  it("refuses only the calls under a source that isn't loaded, and lets them through once a retry loads it", async () => {
+    const sources = process.env["MCP_SPEC_SOURCES"];
+    process.env["MCP_SPEC_SOURCES"] =
+      "todos=http://nexus-todos:3000/openapi.json,meals=http://nexus-meals:3000/openapi.json";
+    const moduleRef = await Test.createTestingModule({ imports: [GateModule] })
+      .overrideProvider(SIGNING_KEYS)
+      .useValue(app.get(SIGNING_KEYS))
+      .overrideProvider(GateApprovals)
+      .useValue(approvals)
+      .compile();
+    process.env["MCP_SPEC_SOURCES"] = sources;
+    const partial = moduleRef.createNestApplication();
+    const registry = partial.get(ToolRegistry);
+    let mealsUp = false;
+    registry.retryDelaysMs = [20];
+    registry.fetchFn = async (input) =>
+      String(input).includes("nexus-meals") && !mealsUp
+        ? new Response("down", { status: 503 })
+        : new Response(JSON.stringify(todosSpec()));
+    await partial.init();
+    const token = await exchanged();
+    const call = (uri: string) =>
+      request(partial.getHttpServer())
+        .get("/verify")
+        .set("Authorization", `Bearer ${token}`)
+        .set("X-Forwarded-Method", "GET")
+        .set("X-Forwarded-Uri", uri)
+        .set("X-Forwarded-Host", "nexus.test");
+    try {
+      await call("/api/todos?day=2026-10-04").expect(200);
+      await call(`/api/todos/${TODO}`).expect(200);
+      await call("/api/meals").expect(403);
+      await call(`/api/meals/${TODO}`).expect(403);
+      await call(`/API/Meals/${TODO}`).expect(403);
+
+      mealsUp = true;
+      for (let i = 0; i < 50 && !registry.loaded("meals"); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(registry.loaded("meals")).toBe(true);
+      await call(`/api/meals/${TODO}`).expect(200);
+    } finally {
+      await partial.close();
+    }
+  });
+
   it("serves /health, 503 while the approvals can't be read", async () => {
     await request(app.getHttpServer())
       .get("/health")
