@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-04
+
 ### Changed
 
 - The mcp-gate refuses only the calls of a service whose OpenAPI document isn't loaded, instead of every AI call; a document that failed to load is retried after 2, 5 and 15 seconds, then every minute, until it loads
@@ -92,7 +94,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...v1.3.0

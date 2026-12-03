@@ -1,6 +1,6 @@
 {
   "name": "nexus-mcp",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "license": "Apache-2.0",
   "description": "Nexus MCP server — lets AI clients reach a user's own Nexus data (OAuth 2.1 resource server on Keycloak)",
   "scripts": {
