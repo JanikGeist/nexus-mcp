@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format is based on
 - A call waiting for the user's approval continues as soon as the user decides, instead of polling the database every second
 - nexus-mcp gets 30 seconds to finish open requests when its container stops
 - Approvals, with the arguments the AI sent, are deleted 30 days after they were used, denied, cancelled or expired
+- The approval lookup uses a much smaller index, and a redundant index on connections is dropped
 
 ## [1.4.0] - 2026-12-02
 
