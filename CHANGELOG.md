@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- The approval lookup uses a much smaller index, and a redundant index on connections is dropped
+
 ## [1.4.0] - 2026-12-02
 
 ### Changed

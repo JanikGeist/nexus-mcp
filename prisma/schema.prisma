@@ -46,7 +46,6 @@ model Connection {
   scopeOverrides ScopeOverride[]
 
   @@unique([userId, clientId(length: 191)])
-  @@index([userId])
   @@map("connections")
 }
 
@@ -161,7 +160,7 @@ model Approval {
 
   @@index([userId, status])
   @@index([userId, requestHash])
-  @@index([userId, clientId, tool, argsHash])
+  @@index([userId, argsHash])
   @@index([status, expiresAt])
   @@map("approvals")
 }
