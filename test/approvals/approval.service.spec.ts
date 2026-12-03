@@ -9,6 +9,7 @@ import { loadMcpConfig } from "../../src/config/mcp-config";
 import { argsHash } from "../../src/approvals/canonical";
 import type { RealtimePublisher } from "../../src/approvals/realtime.publisher";
 import {
+  APPROVAL_RETENTION_MS,
   APPROVAL_TTL_MS,
   ApprovalService,
   MAX_PENDING,
@@ -417,6 +418,26 @@ describe("ApprovalService", () => {
       },
       data: { status: "EXPIRED" },
     });
+  });
+
+  it("deletes approvals 30 days after they ended", async () => {
+    prisma.approval.deleteMany.mockResolvedValue({ count: 2 });
+    await expect(service.deleteFinished()).resolves.toBe(2);
+    expect(prisma.approval.deleteMany).toHaveBeenCalledWith({
+      where: {
+        status: { in: ["DENIED", "EXPIRED", "USED", "CANCELLED"] },
+        expiresAt: { lt: new Date(NOW.getTime() - APPROVAL_RETENTION_MS) },
+      },
+    });
+    expect(APPROVAL_RETENTION_MS).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+
+  it("expires first, then deletes what ended long ago", async () => {
+    prisma.approval.updateMany.mockResolvedValue({ count: 0 });
+    prisma.approval.deleteMany.mockResolvedValue({ count: 0 });
+    await service.housekeep();
+    expect(prisma.approval.updateMany).toHaveBeenCalled();
+    expect(prisma.approval.deleteMany).toHaveBeenCalled();
   });
 
   it("waits until the user decides", async () => {

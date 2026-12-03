@@ -76,6 +76,10 @@ export interface ApprovalView {
 }
 
 const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
+/** States an approval never leaves. */
+const FINAL: ApprovalStatus[] = ["DENIED", "EXPIRED", "USED", "CANCELLED"];
+/** A finished approval (with the arguments the AI sent) is deleted this long after it ended. */
+export const APPROVAL_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * Sensitive tool calls wait for the user's approval on the Connected AI page.
@@ -114,7 +118,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.expireOld(), 60_000);
+    this.timer = setInterval(() => void this.housekeep(), 60_000);
     this.timer.unref();
   }
 
@@ -399,6 +403,12 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Runs every minute. */
+  async housekeep(): Promise<void> {
+    await this.expireOld();
+    await this.deleteFinished();
+  }
+
   /** Idempotent; runs every minute. */
   async expireOld(): Promise<number> {
     try {
@@ -409,6 +419,31 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       return count;
     } catch (err) {
       this.logger.warn(`approval expiry failed: ${(err as Error).message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Deletes approvals that ended more than `APPROVAL_RETENTION_MS` ago.
+   * `expiresAt` bounds the end from above (deciding resets it to the retry
+   * window, using or cancelling happens before it), so this keeps every
+   * approval at least that long and uses the `(status, expires_at)` index.
+   * Idempotent; runs every minute.
+   */
+  async deleteFinished(): Promise<number> {
+    try {
+      const { count } = await this.prisma.approval.deleteMany({
+        where: {
+          status: { in: FINAL },
+          expiresAt: {
+            lt: new Date(this.now().getTime() - APPROVAL_RETENTION_MS),
+          },
+        },
+      });
+      if (count > 0) this.logger.log(`Deleted ${count} finished approval(s)`);
+      return count;
+    } catch (err) {
+      this.logger.warn(`approval cleanup failed: ${(err as Error).message}`);
       return 0;
     }
   }

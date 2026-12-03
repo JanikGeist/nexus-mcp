@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format is based on
 - A connection's "last used" time is written at most once a minute per AI client, so `tools/list` and pings no longer write to the database on every message
 - A call waiting for the user's approval continues as soon as the user decides, instead of polling the database every second
 - nexus-mcp gets 30 seconds to finish open requests when its container stops
+- Approvals, with the arguments the AI sent, are deleted 30 days after they were used, denied, cancelled or expired
 
 ## [1.4.0] - 2026-12-02
 
