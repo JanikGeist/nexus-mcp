@@ -14,6 +14,10 @@ services:
       - .env
       - path: .env.local
         required: false
+    # V8 stops at a heap error below the 192 MiB container limit instead of the
+    # kernel OOM-killing the container (the default heap limit is above it).
+    environment:
+      NODE_OPTIONS: --max-old-space-size=144
     # The token endpoint and the API are called on their public hosts (issuer
     # must match; Traefik sets the identity headers). Resolve them to the
     # host's Traefik, like oauth2-proxy does for Keycloak.
@@ -40,7 +44,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256m
+          memory: 192m
           cpus: "0.5"
 
   # Edge check for AI tool calls (TKT-78): Traefik forwardAuth on the *-bearer
@@ -64,6 +68,8 @@ services:
       MCP_API_BASE_URL: ${MCP_API_BASE_URL:?set MCP_API_BASE_URL in .env}
       MCP_SPEC_SOURCES: ${MCP_SPEC_SOURCES:-}
       MCP_SPEC_REFRESH_SECONDS: ${MCP_SPEC_REFRESH_SECONDS:-300}
+      # Below the 128 MiB container limit (the gate uses about 45 MiB).
+      NODE_OPTIONS: --max-old-space-size=96
       MCP_GATE_DATABASE_URL: ${MCP_GATE_DATABASE_URL:?set MCP_GATE_DATABASE_URL in .env (nexus-infra make mysql-mcp-gate)}
     depends_on:
       - nexus-mcp

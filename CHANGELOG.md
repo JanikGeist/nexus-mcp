@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-04
+
 ### Changed
 
 - The mcp-gate refuses only the calls of a service whose OpenAPI document isn't loaded, instead of every AI call; a document that failed to load is retried after 2, 5 and 15 seconds, then every minute, until it loads
@@ -14,6 +16,7 @@ All notable changes to this project are documented here. The format is based on
 - nexus-mcp gets 30 seconds to finish open requests when its container stops
 - Approvals, with the arguments the AI sent, are deleted 30 days after they were used, denied, cancelled or expired
 - The approval lookup uses a much smaller index, and a redundant index on connections is dropped
+- Container memory limit lowered from 256 to 192 MiB, with the V8 heap capped at 144 MiB (`NODE_OPTIONS`) (the mcp-gate: 128 MiB, heap 96 MiB), and the connection pool set explicitly (`connection_limit=3`, `pool_timeout=10` in the `DATABASE_URL` of `.env.example`) so it no longer depends on the host's CPU count
 
 ## [1.4.0] - 2026-12-02
 
@@ -91,7 +94,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.2.0...v1.3.0
