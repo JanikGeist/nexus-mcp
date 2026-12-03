@@ -10,6 +10,7 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { SIGNING_KEYS } from "../src/auth/token-verifier";
+import { ConnectionsService } from "../src/connections/connections.service";
 import { CLAUDE_CLIENT, RESOURCE, realmKeys } from "./support/tokens";
 
 const PRM_URL =
@@ -42,6 +43,12 @@ describe("nexus-mcp HTTP (e2e)", () => {
   });
 
   beforeEach(() => {
+    // Each test starts with no recent write of last_seen (once a minute).
+    (
+      app.get(ConnectionsService) as unknown as {
+        touched: Map<string, unknown>;
+      }
+    ).touched.clear();
     prisma.connection.updateMany.mockReset();
     prisma.connection.updateMany.mockResolvedValue({ count: 1 });
     prisma.connection.findUnique.mockReset();
@@ -246,6 +253,9 @@ describe("nexus-mcp HTTP (e2e)", () => {
       } finally {
         await client.close();
       }
+      // Recorded once, not on every JSON-RPC message (initialize, tools/list,
+      // tools/call each are one).
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(1);
       expect(prisma.connection.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { userId: "sub-alice", clientId: CLAUDE_CLIENT },
