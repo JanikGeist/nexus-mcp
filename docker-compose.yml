@@ -7,6 +7,9 @@ services:
     image: ${MCP_IMAGE:-nexus-mcp:latest}
     container_name: nexus-mcp
     restart: unless-stopped
+    # SIGTERM closes the server (shutdown hooks); open MCP requests, e.g. one
+    # waiting up to 25 s for an approval, get time to finish before SIGKILL.
+    stop_grace_period: 30s
     env_file:
       - .env
       - path: .env.local

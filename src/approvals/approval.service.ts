@@ -35,6 +35,11 @@ export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
 /** More waiting approvals than this per user is refused (no notification floods). */
 export const MAX_PENDING = 5;
+/**
+ * A waiting call is woken in-process by the decision; this slow poll is the
+ * fallback for a decision another nexus-mcp process made.
+ */
+export const DECISION_POLL_MS = 5_000;
 
 export class TooManyPendingError extends Error {
   constructor() {
@@ -71,6 +76,10 @@ export interface ApprovalView {
 }
 
 const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
+/** States an approval never leaves. */
+const FINAL: ApprovalStatus[] = ["DENIED", "EXPIRED", "USED", "CANCELLED"];
+/** A finished approval (with the arguments the AI sent) is deleted this long after it ended. */
+export const APPROVAL_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * Sensitive tool calls wait for the user's approval on the Connected AI page.
@@ -83,10 +92,22 @@ const LIVE: ApprovalStatus[] = ["PENDING", "APPROVED"];
 export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ApprovalService.name);
   private timer: NodeJS.Timeout | undefined;
+  /** Wake-ups of the calls waiting in waitForDecision, by approval id. */
+  private readonly waiters = new Map<string, Set<() => void>>();
   /** Replaceable in tests. */
   now: () => Date = () => new Date();
-  sleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  /** Resolves after `ms`, or as soon as `signal` aborts. Replaceable in tests. */
+  sleep: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) =>
+    new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+    });
 
   constructor(
     private readonly prisma: PrismaService,
@@ -97,7 +118,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.expireOld(), 60_000);
+    this.timer = setInterval(() => void this.housekeep(), 60_000);
     this.timer.unref();
   }
 
@@ -211,8 +232,11 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Waits (polling) until the user decides or `timeoutMs` passes; a closed
-   * client request aborts the wait. Returns the approval as it is then.
+   * Waits until the user decides or `timeoutMs` passes; a closed client
+   * request aborts the wait. Returns the approval as it is then. A decision
+   * made in this process wakes the wait at once; otherwise the row is read
+   * again every DECISION_POLL_MS. Waking only triggers a re-read: the
+   * database row stays the only source of the answer.
    */
   async waitForDecision(
     id: string,
@@ -220,12 +244,38 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     signal?: AbortSignal,
   ): Promise<Approval | null> {
     const deadline = this.now().getTime() + timeoutMs;
-    for (;;) {
-      const row = await this.prisma.approval.findUnique({ where: { id } });
-      if (!row || row.status !== "PENDING") return row;
-      if (signal?.aborted || this.now().getTime() >= deadline) return row;
-      await this.sleep(1_000);
+    // Registered before the first read, so a decision between a read and the
+    // following sleep still cuts that sleep short.
+    let round = new AbortController();
+    const wake = () => round.abort();
+    let waiting = this.waiters.get(id);
+    if (!waiting) this.waiters.set(id, (waiting = new Set()));
+    waiting.add(wake);
+    signal?.addEventListener("abort", wake);
+    try {
+      for (;;) {
+        const current = round;
+        const row = await this.prisma.approval.findUnique({ where: { id } });
+        if (!row || row.status !== "PENDING") return row;
+        const left = deadline - this.now().getTime();
+        if (signal?.aborted || left <= 0) return row;
+        await this.sleep(Math.min(DECISION_POLL_MS, left), current.signal);
+        if (current.signal.aborted) round = new AbortController();
+      }
+    } finally {
+      waiting.delete(wake);
+      if (waiting.size === 0 && this.waiters.get(id) === waiting) {
+        this.waiters.delete(id);
+      }
+      signal?.removeEventListener("abort", wake);
     }
+  }
+
+  /** Wakes the calls waiting for `id`, or for every approval without one. */
+  private wake(id?: string): void {
+    const sets =
+      id === undefined ? [...this.waiters.values()] : [this.waiters.get(id)];
+    for (const set of sets) for (const wake of set ?? []) wake();
   }
 
   /**
@@ -273,6 +323,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         "This request was already decided, has expired or was cancelled",
       );
     }
+    this.wake(id);
     void this.realtime.approvalChanged(userId, "approval.decided", {
       approvalId: id,
       status,
@@ -312,6 +363,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       data: decision(status, now, "phone"),
     });
     if (count !== 1) throw refused;
+    this.wake(id);
     void this.realtime.approvalChanged(row.userId, "approval.decided", {
       approvalId: id,
       status,
@@ -343,11 +395,18 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       data: { status: "CANCELLED", decidedAt: this.now() },
     });
     if (count > 0) {
+      this.wake();
       void this.realtime.approvalChanged(userId, "approval.decided", {
         approvalId: "*",
         status: "CANCELLED",
       });
     }
+  }
+
+  /** Runs every minute. */
+  async housekeep(): Promise<void> {
+    await this.expireOld();
+    await this.deleteFinished();
   }
 
   /** Idempotent; runs every minute. */
@@ -360,6 +419,31 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       return count;
     } catch (err) {
       this.logger.warn(`approval expiry failed: ${(err as Error).message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Deletes approvals that ended more than `APPROVAL_RETENTION_MS` ago.
+   * `expiresAt` bounds the end from above (deciding resets it to the retry
+   * window, using or cancelling happens before it), so this keeps every
+   * approval at least that long and uses the `(status, expires_at)` index.
+   * Idempotent; runs every minute.
+   */
+  async deleteFinished(): Promise<number> {
+    try {
+      const { count } = await this.prisma.approval.deleteMany({
+        where: {
+          status: { in: FINAL },
+          expiresAt: {
+            lt: new Date(this.now().getTime() - APPROVAL_RETENTION_MS),
+          },
+        },
+      });
+      if (count > 0) this.logger.log(`Deleted ${count} finished approval(s)`);
+      return count;
+    } catch (err) {
+      this.logger.warn(`approval cleanup failed: ${(err as Error).message}`);
       return 0;
     }
   }

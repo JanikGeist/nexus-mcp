@@ -16,6 +16,7 @@ import {
 import type { Request, Response } from "express";
 import { jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { MCP_CONFIG } from "../config/config.module";
+import type { SpecSource } from "../config/mcp-config";
 import { SIGNING_KEYS } from "../auth/token-verifier";
 import { requestFingerprint } from "../approvals/request-fingerprint";
 import { ToolRegistry } from "../tools/tool-registry";
@@ -65,12 +66,16 @@ export class GateController {
       return deny(res, 401);
     }
 
-    const sources = this.config.specSources.filter(
-      (s) => !this.registry.loaded(s.name),
+    // Fail closed per source: a request under a source whose route map never
+    // loaded is refused, whatever the other sources offer; the others' tools
+    // keep working while one service is redeployed.
+    const unloaded = unloadedSourceOf(
+      headers["x-forwarded-uri"],
+      this.config.specSources.filter((s) => !this.registry.loaded(s.name)),
     );
-    if (sources.length > 0) {
+    if (unloaded) {
       this.logger.warn(
-        `403 ${where}: route map not loaded yet (${sources.map((s) => s.name).join(", ")})`,
+        `403 ${where}: route map of ${unloaded.name} not loaded yet`,
       );
       return deny(res, 403);
     }
@@ -120,6 +125,26 @@ export class GateController {
     }
     return undefined;
   }
+}
+
+/**
+ * The unloaded source a request falls under: its path is the source's base
+ * path or below it. Compared case-insensitively and on the raw path, so no
+ * spelling of a path reaches an unloaded service's routes through another
+ * source's rules. A request without a URI counts as under every unloaded
+ * source.
+ */
+export function unloadedSourceOf(
+  uri: string | undefined,
+  unloaded: readonly SpecSource[],
+): SpecSource | undefined {
+  if (unloaded.length === 0) return undefined;
+  if (!uri) return unloaded[0];
+  const path = (uri.split("?")[0] ?? "").toLowerCase();
+  return unloaded.find((source) => {
+    const base = source.basePath.toLowerCase();
+    return path === base || path.startsWith(`${base}/`);
+  });
 }
 
 /**

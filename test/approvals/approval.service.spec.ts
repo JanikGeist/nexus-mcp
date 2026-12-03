@@ -9,6 +9,7 @@ import { loadMcpConfig } from "../../src/config/mcp-config";
 import { argsHash } from "../../src/approvals/canonical";
 import type { RealtimePublisher } from "../../src/approvals/realtime.publisher";
 import {
+  APPROVAL_RETENTION_MS,
   APPROVAL_TTL_MS,
   ApprovalService,
   MAX_PENDING,
@@ -419,6 +420,26 @@ describe("ApprovalService", () => {
     });
   });
 
+  it("deletes approvals 30 days after they ended", async () => {
+    prisma.approval.deleteMany.mockResolvedValue({ count: 2 });
+    await expect(service.deleteFinished()).resolves.toBe(2);
+    expect(prisma.approval.deleteMany).toHaveBeenCalledWith({
+      where: {
+        status: { in: ["DENIED", "EXPIRED", "USED", "CANCELLED"] },
+        expiresAt: { lt: new Date(NOW.getTime() - APPROVAL_RETENTION_MS) },
+      },
+    });
+    expect(APPROVAL_RETENTION_MS).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+
+  it("expires first, then deletes what ended long ago", async () => {
+    prisma.approval.updateMany.mockResolvedValue({ count: 0 });
+    prisma.approval.deleteMany.mockResolvedValue({ count: 0 });
+    await service.housekeep();
+    expect(prisma.approval.updateMany).toHaveBeenCalled();
+    expect(prisma.approval.deleteMany).toHaveBeenCalled();
+  });
+
   it("waits until the user decides", async () => {
     prisma.approval.findUnique
       .mockResolvedValueOnce(row() as never)
@@ -428,5 +449,99 @@ describe("ApprovalService", () => {
       service.waitForDecision(APPROVAL, 25_000),
     ).resolves.toMatchObject({ status: "APPROVED" });
     expect(prisma.approval.findUnique).toHaveBeenCalledTimes(3);
+  });
+
+  describe("waiting without polling", () => {
+    /** A sleep that only ends when it is woken: proves nothing waits on a timer. */
+    const sleeps: number[] = [];
+    beforeEach(() => {
+      sleeps.length = 0;
+      service.sleep = (ms, signal) => {
+        sleeps.push(ms);
+        return new Promise((resolve) => {
+          if (signal.aborted) return resolve();
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      };
+    });
+
+    it("releases the waiting call as soon as the user decides in the browser", async () => {
+      let status = "PENDING";
+      prisma.approval.findUnique.mockImplementation((() =>
+        Promise.resolve(row({ status }))) as never);
+      prisma.approval.findFirst.mockResolvedValue(row() as never);
+      prisma.approval.updateMany.mockImplementation((() => {
+        status = "APPROVED";
+        return Promise.resolve({ count: 1 });
+      }) as never);
+
+      const waiting = service.waitForDecision(APPROVAL, 25_000);
+      await new Promise((r) => setImmediate(r));
+      expect(sleeps).toEqual([5_000]);
+      await service.decide("sub-1", APPROVAL, "APPROVED");
+
+      await expect(waiting).resolves.toMatchObject({ status: "APPROVED" });
+      expect(prisma.approval.findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it("releases it on a phone decision and on a disconnect too", async () => {
+      const token = "t".repeat(43);
+      const hash = createHash("sha256").update(token).digest("hex");
+      let status = "PENDING";
+      prisma.approval.findUnique.mockImplementation((() =>
+        Promise.resolve(row({ status, denyTokenHash: hash }))) as never);
+      prisma.approval.updateMany.mockImplementation((() => {
+        status = "DENIED";
+        return Promise.resolve({ count: 1 });
+      }) as never);
+      const phone = service.waitForDecision(APPROVAL, 25_000);
+      await new Promise((r) => setImmediate(r));
+      await service.decideByToken(APPROVAL, "DENIED", token);
+      await expect(phone).resolves.toMatchObject({ status: "DENIED" });
+
+      status = "PENDING";
+      prisma.approval.updateMany.mockImplementation((() => {
+        status = "CANCELLED";
+        return Promise.resolve({ count: 1 });
+      }) as never);
+      const disconnect = service.waitForDecision(APPROVAL, 25_000);
+      await new Promise((r) => setImmediate(r));
+      await service.cancelFor("sub-1", CLAUDE);
+      await expect(disconnect).resolves.toMatchObject({ status: "CANCELLED" });
+    });
+
+    it("still answers from the database: a wake-up without a decision keeps waiting", async () => {
+      prisma.approval.findUnique.mockResolvedValue(row() as never);
+      // Another approval of the user was cancelled: every waiter is woken.
+      prisma.approval.updateMany.mockResolvedValue({ count: 1 });
+      const controller = new AbortController();
+      const waiting = service.waitForDecision(
+        APPROVAL,
+        25_000,
+        controller.signal,
+      );
+      await new Promise((r) => setImmediate(r));
+      await service.cancelFor("sub-1", "https://other.test/meta");
+      await new Promise((r) => setImmediate(r));
+      expect(prisma.approval.findUnique).toHaveBeenCalledTimes(2);
+      expect(sleeps).toEqual([5_000, 5_000]);
+
+      controller.abort();
+      await expect(waiting).resolves.toMatchObject({ status: "PENDING" });
+    });
+
+    it("falls back to a slow poll for a decision another process made, until the deadline", async () => {
+      let clock = NOW.getTime();
+      service.now = () => new Date(clock);
+      service.sleep = async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      };
+      prisma.approval.findUnique.mockResolvedValue(row() as never);
+      await expect(
+        service.waitForDecision(APPROVAL, 12_000),
+      ).resolves.toMatchObject({ status: "PENDING" });
+      expect(sleeps).toEqual([5_000, 5_000, 2_000]);
+    });
   });
 });
