@@ -46,10 +46,17 @@ export interface PermissionView {
 type ConnectionRow = Connection & { scopeOverrides: ScopeOverride[] };
 const withOverrides = { scopeOverrides: true } as const;
 
+/** `last_seen` is written at most this often per connection while its scopes stay the same. */
+export const TOUCH_INTERVAL_MS = 60_000;
+/** Bound of the in-memory touch cache; expired entries are dropped beyond it. */
+const MAX_TOUCHED = 10_000;
+
 /** Which AI clients a user has connected, their state and when they were last used. */
 @Injectable()
 export class ConnectionsService {
   private readonly logger = new Logger(ConnectionsService.name);
+  /** user + client -> when `last_seen` was last written, and with which scopes. */
+  private readonly touched = new Map<string, { at: number; scopes: string }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -66,6 +73,11 @@ export class ConnectionsService {
    * in the same transaction (outbox). Never fails the request: bookkeeping
    * errors are logged and swallowed, and the access check still refuses tools
    * for a connection that couldn't be recorded.
+   *
+   * A known connection is written at most once a minute (TOUCH_INTERVAL_MS)
+   * per process, unless its scopes changed: `tools/list` and pings don't each
+   * cost a database write. Only bookkeeping is skipped; the access check reads
+   * the connection's state on every tool call.
    */
   async touch(
     userId: string,
@@ -74,12 +86,24 @@ export class ConnectionsService {
     now = new Date(),
   ): Promise<void> {
     const lastScopes = scopes.join(" ").slice(0, 1000);
+    const key = `${userId}\n${clientId}`;
+    const last = this.touched.get(key);
+    if (
+      last &&
+      last.scopes === lastScopes &&
+      now.getTime() - last.at < TOUCH_INTERVAL_MS
+    ) {
+      return;
+    }
     try {
       const { count } = await this.prisma.connection.updateMany({
         where: { userId, clientId },
         data: { lastSeen: now, lastScopes },
       });
-      if (count > 0) return;
+      if (count > 0) {
+        this.remember(key, now.getTime(), lastScopes);
+        return;
+      }
       await this.prisma.$transaction(async (tx) => {
         const connection = await tx.connection.create({
           data: {
@@ -93,12 +117,34 @@ export class ConnectionsService {
         });
         await this.notifyNewConnection(connection, tx);
       });
+      this.remember(key, now.getTime(), lastScopes);
     } catch (err) {
       // P2002: a parallel first call created it a moment ago.
       if ((err as { code?: string }).code === "P2002") return;
       this.logger.warn(
         `could not record the connection of ${clientId} for ${userId}: ${(err as Error).message}`,
       );
+    }
+  }
+
+  private remember(key: string, at: number, scopes: string): void {
+    this.touched.delete(key);
+    this.touched.set(key, { at, scopes });
+    if (this.touched.size <= MAX_TOUCHED) return;
+    for (const [k, v] of this.touched) {
+      if (at - v.at >= TOUCH_INTERVAL_MS) this.touched.delete(k);
+    }
+    // Still full of fresh entries: drop the oldest (insertion order).
+    while (this.touched.size > MAX_TOUCHED) {
+      const oldest = this.touched.keys().next().value as string;
+      this.touched.delete(oldest);
+    }
+  }
+
+  /** The next call of these connections writes again (e.g. after they were deleted). */
+  private forget(userId: string): void {
+    for (const key of this.touched.keys()) {
+      if (key.startsWith(`${userId}\n`)) this.touched.delete(key);
     }
   }
 
@@ -207,6 +253,7 @@ export class ConnectionsService {
     userId: string,
   ): Promise<number> {
     const { count } = await tx.connection.deleteMany({ where: { userId } });
+    this.forget(userId);
     await tx.userState.deleteMany({ where: { userId } });
     await tx.riskAcknowledgment.deleteMany({ where: { userId } });
     await tx.activityLog.deleteMany({ where: { userId } });

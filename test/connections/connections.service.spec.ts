@@ -79,6 +79,53 @@ describe("ConnectionsService", () => {
       expect(outbox.enqueueCommand).not.toHaveBeenCalled();
     });
 
+    it("writes lastSeen at most once a minute per connection while the scopes stay the same", async () => {
+      prisma.connection.updateMany.mockResolvedValue({ count: 1 });
+      const at = (ms: number) => new Date(now.getTime() + ms);
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], now);
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], at(1_000));
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], at(59_999));
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(1);
+
+      // Another client or user is its own connection.
+      await service.touch("sub-1", "https://other.test/meta", [], at(2_000));
+      await service.touch("sub-2", CLAUDE, ["nexus:read"], at(2_000));
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(3);
+
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], at(60_000));
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(4);
+      expect(prisma.connection.updateMany).toHaveBeenLastCalledWith({
+        where: { userId: "sub-1", clientId: CLAUDE },
+        data: { lastSeen: at(60_000), lastScopes: "nexus:read" },
+      });
+    });
+
+    it("writes at once when the token's scopes changed", async () => {
+      prisma.connection.updateMany.mockResolvedValue({ count: 1 });
+      await service.touch("sub-1", CLAUDE, ["nexus:read"], now);
+      await service.touch("sub-1", CLAUDE, ["nexus:read", "todos:write"], now);
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(2);
+      expect(prisma.connection.updateMany).toHaveBeenLastCalledWith({
+        where: { userId: "sub-1", clientId: CLAUDE },
+        data: { lastSeen: now, lastScopes: "nexus:read todos:write" },
+      });
+    });
+
+    it("doesn't throttle after a failed write, and writes again once the user's connections were removed", async () => {
+      prisma.connection.updateMany.mockRejectedValueOnce(new Error("down"));
+      await service.touch("sub-1", CLAUDE, [], now);
+      prisma.connection.updateMany.mockResolvedValue({ count: 1 });
+      await service.touch("sub-1", CLAUDE, [], now);
+      expect(prisma.connection.updateMany).toHaveBeenCalledTimes(2);
+
+      prisma.connection.deleteMany.mockResolvedValue({ count: 1 });
+      await service.removeUser(prisma as never, "sub-1");
+      prisma.connection.updateMany.mockResolvedValue({ count: 0 });
+      prisma.connection.create.mockResolvedValue(row() as never);
+      await service.touch("sub-1", CLAUDE, [], now);
+      expect(prisma.connection.create).toHaveBeenCalledTimes(1);
+    });
+
     it("records a new client as PENDING and tells the user in the same transaction", async () => {
       prisma.connection.updateMany.mockResolvedValue({ count: 0 });
       prisma.connection.create.mockResolvedValue(row() as never);
