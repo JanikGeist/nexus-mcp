@@ -13,6 +13,14 @@ import { READ_SCOPE } from "../config/mcp-config";
 import type { ActivityOutcome } from "../connections/activity.service";
 import { requestFingerprint } from "../approvals/request-fingerprint";
 
+/** How long a read may wait for the Nexus service. */
+export const READ_TIMEOUT_MS = 15_000;
+/**
+ * Writes get longer: giving up on one that is still running makes the AI
+ * retry something that may have been done. Stays above the 25 s approval wait.
+ */
+export const WRITE_TIMEOUT_MS = 30_000;
+
 /** A tool's result plus what the activity log records about it. */
 export interface ToolRun {
   result: CallToolResult;
@@ -89,11 +97,18 @@ export class ApiToolRunner {
         },
         ...(body !== undefined ? { body } : {}),
         redirect: "manual",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(
+          tool.method === "GET" ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+        ),
       });
     } catch (err) {
       this.logger.warn(`${tool.name}: ${(err as Error).message}`);
-      return failed("ERROR", "the Nexus service did not answer");
+      return failed(
+        "ERROR",
+        tool.method === "GET"
+          ? "the Nexus service did not answer"
+          : "The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.",
+      );
     }
 
     const status = response.status;

@@ -7,6 +7,8 @@ import {
 import {
   ApiToolRunner,
   MAX_RESULT_CHARS,
+  READ_TIMEOUT_MS,
+  WRITE_TIMEOUT_MS,
   render,
   buildUrl,
   fit,
@@ -272,6 +274,43 @@ describe("ApiToolRunner", () => {
     exchanger.tokenFor.mockResolvedValue("api-token");
     const run = await runner.run(get!, { id: ID }, auth);
     expect(run.outcome).toBe("API_ERROR");
+  });
+
+  describe("timeouts", () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("gives reads 15 s and writes 30 s, above the 25 s approval wait", async () => {
+      const timeout = jest.spyOn(AbortSignal, "timeout");
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockImplementation(
+        async () => new Response("{}", { status: 200 }),
+      );
+      await runner.run(get!, { id: ID }, auth);
+      await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([15_000, 30_000]);
+      expect(READ_TIMEOUT_MS).toBe(15_000);
+      expect(WRITE_TIMEOUT_MS).toBe(30_000);
+      expect(WRITE_TIMEOUT_MS).toBeGreaterThan(25_000);
+    });
+
+    it("tells the model a write may have been done anyway when nothing answered", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+      const run = await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect(run.outcome).toBe("ERROR");
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.",
+      );
+    });
+
+    it("keeps the plain wording for a read", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockRejectedValue(new TypeError("fetch failed"));
+      const run = await runner.run(get!, { id: ID }, auth);
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: the Nexus service did not answer",
+      );
+    });
   });
 
   it("never calls the API for an unsafe id", async () => {
