@@ -24,6 +24,7 @@ import {
 
 const CLAUDE = "https://claude.ai/oauth/claude-code-client-metadata";
 const TODO = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
+const TODO2 = "4a7d2f3b-9c2e-4d4f-8a11-1b2c3d4e5f60";
 const APPROVAL = "11111111-2222-4333-8444-555555555555";
 const NOW = new Date("2026-10-05T10:00:00.000Z");
 
@@ -105,10 +106,10 @@ describe("ApprovalService", () => {
       expect(options).toEqual({ tx: prisma });
       expect(data).toMatchObject({
         recipientUserId: "sub-1",
-        channels: ["browser", "ntfy", "email", "discord"],
+        channels: ["browser", "ntfy"],
         message: {
           title: "An AI agent asks for your OK",
-          body: `claude.ai wants to run todos.delete on "Buy milk". Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}`,
+          body: `claude.ai wants to run todos.delete on "Buy milk". Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
         },
         channelOverrides: {
           browser: { url: `/ai/approvals/${APPROVAL}` },
@@ -151,7 +152,7 @@ describe("ApprovalService", () => {
       const [, data] = outbox.enqueueCommand.mock.calls[0]!;
       expect(data).toMatchObject({
         message: {
-          body: `claude.ai has changed 10 items within 2 minutes and asks to keep going (todos.complete x8, todos.update x2). Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}`,
+          body: `claude.ai has changed 10 items within 2 minutes and asks to keep going (todos.complete x8, todos.update x2). Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
         },
       });
     });
@@ -224,14 +225,15 @@ describe("ApprovalService", () => {
       expect(outbox.enqueueCommand).not.toHaveBeenCalled();
     });
 
+    const batchTool = {
+      ...tool,
+      name: "todos.delete_many",
+      method: "POST",
+      preview: { ...tool.preview, path: "/api/todos/{ids}", list: "ids" },
+    } as unknown as ApiTool;
+
     it("stores one read route per item of a batch and names them in the notification", async () => {
       const ids = [TODO, APPROVAL, "22222222-3333-4444-8555-666666666666"];
-      const batchTool = {
-        ...tool,
-        name: "todos.delete_many",
-        method: "POST",
-        preview: { ...tool.preview, path: "/api/todos/{ids}", list: "ids" },
-      } as unknown as ApiTool;
       prisma.approval.count.mockResolvedValue(0);
       prisma.approval.create.mockResolvedValue(
         row({ tool: "todos.delete_many" }) as never,
@@ -292,6 +294,65 @@ describe("ApprovalService", () => {
       expect(JSON.stringify(data)).not.toContain(token(approveAction));
       expect(approveAction!.url).not.toContain(token(approveAction));
     });
+
+    it("sends e-mail and Discord a generic text and the link, no titles and no arguments", async () => {
+      prisma.approval.count.mockResolvedValue(0);
+      prisma.approval.create.mockResolvedValue(row() as never);
+      await service.create("sub-1", CLAUDE, tool, { id: TODO }, ["Buy milk"]);
+
+      expect(outbox.enqueueCommand).toHaveBeenCalledTimes(2);
+      const [, own] = outbox.enqueueCommand.mock.calls[0]!;
+      const [, outside, options] = outbox.enqueueCommand.mock.calls[1]!;
+      expect(options).toEqual({ tx: prisma });
+      expect(own).toMatchObject({ channels: ["browser", "ntfy"] });
+      expect(outside).toMatchObject({
+        recipientUserId: "sub-1",
+        channels: ["email", "discord"],
+        message: {
+          title: "An AI action is waiting for your approval",
+          body: `An AI action is waiting for your approval. Review it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
+        },
+      });
+      const text = JSON.stringify(outside);
+      expect(text).not.toContain("Buy milk");
+      expect(text).not.toContain("todos.delete");
+      expect(text).not.toContain("claude.ai");
+      expect(outside).not.toHaveProperty("channelOverrides");
+    });
+
+    it.each([
+      [
+        "a batch",
+        () =>
+          service.create("sub-1", CLAUDE, batchTool, { ids: [TODO, TODO2] }, [
+            "A",
+            "B",
+          ]),
+      ],
+      [
+        "the bulk-write guard's approval",
+        () => service.createBulk("sub-1", CLAUDE, ["todos.complete"]),
+      ],
+    ])(
+      "%s can't be approved or denied from the phone: no tokens stored, only Review",
+      async (_label, create) => {
+        prisma.approval.count.mockResolvedValue(0);
+        prisma.approval.create.mockResolvedValue(row() as never);
+        await create();
+
+        const data = prisma.approval.create.mock.calls[0]![0].data;
+        expect(data.approveTokenHash).toBeNull();
+        expect(data.denyTokenHash).toBeNull();
+        const [, command] = outbox.enqueueCommand.mock.calls[0]!;
+        const actions = (
+          command as {
+            channelOverrides: { ntfy: { actions: Array<{ label: string }> } };
+          }
+        ).channelOverrides.ntfy.actions;
+        expect(actions.map((a) => a.label)).toEqual(["Review"]);
+        expect(JSON.stringify(command)).not.toContain("approval-actions");
+      },
+    );
 
     it("adds the consequence to the notification", async () => {
       prisma.approval.count.mockResolvedValue(0);

@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format is based on
 
 - Bulk-write guard: after an AI client made 10 successful changes within 2 minutes, the next change needs the user's approval, shown on the Connected AI page and sent as a notification with the tools used; once approved, the client can carry on for the next 2 minutes
 
+### Changed
+
+- Approval notifications: a batch approval (several items, or the bulk-write guard's) can no longer be approved or denied from the phone notification, which only offers "Review" and opens the page where every item is shown; e-mail and Discord get a generic "An AI action is waiting for your approval" text with the link, without item titles or tool names; every approval text says to approve only on the Nexus site
+
 ### Fixed
 
 - Tool results no longer cut long texts: a recipe step or todo description comes back whole, so an AI can't write a shortened copy back by mistake. A list that is too long loses whole items and says how many of how many are shown; a single item too large for one result is refused with the names of its largest fields
