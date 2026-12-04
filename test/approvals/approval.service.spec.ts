@@ -190,6 +190,31 @@ describe("ApprovalService", () => {
       expect(await service.lastBulkUnlock("sub-1", CLAUDE)).toBeNull();
     });
 
+    it("looks for a waiting or usable bulk-write approval of this client only, and for the latest of any state", async () => {
+      prisma.approval.findFirst.mockResolvedValue(null);
+      await service.findLiveBulk("sub-1", CLAUDE);
+      expect(prisma.approval.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          userId: "sub-1",
+          clientId: CLAUDE,
+          tool: BULK_WRITE_TOOL,
+          status: { in: ["PENDING", "APPROVED"] },
+          expiresAt: { gt: NOW },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      await service.findLatestBulk("sub-1", CLAUDE);
+      expect(prisma.approval.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          userId: "sub-1",
+          clientId: CLAUDE,
+          tool: BULK_WRITE_TOOL,
+          createdAt: { gt: new Date(NOW.getTime() - 2 * APPROVAL_TTL_MS) },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+    });
+
     it(`refuses a ${MAX_PENDING + 1}th waiting approval`, async () => {
       prisma.approval.count.mockResolvedValue(MAX_PENDING);
       await expect(

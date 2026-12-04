@@ -174,4 +174,88 @@ describe("BulkWriteGuard", () => {
       outcome: "APPROVAL_NEEDED",
     });
   });
+
+  it("does not let a used approval waive the guard, whatever the client says about retrying", async () => {
+    activity.recentTools.mockResolvedValue(ten);
+    // The newest approval is long used; the window it opened has passed.
+    approvals.findLatestBulk.mockResolvedValue(approval("USED"));
+    approvals.createBulk.mockResolvedValue(approval("PENDING"));
+    approvals.waitForDecision.mockResolvedValue(approval("PENDING"));
+    const gate = await guard.gate("u", auth, complete, {
+      urlElicitation: false,
+      retried: true,
+    });
+    expect(gate).toMatchObject({ kind: "result", outcome: "APPROVAL_NEEDED" });
+    expect(approvals.createBulk).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a call whose claim was lost to a parallel call through while the window is open", async () => {
+    activity.recentTools.mockResolvedValue(ten);
+    approvals.findLiveBulk.mockResolvedValue(approval("APPROVED"));
+    approvals.claim.mockResolvedValue(undefined);
+    approvals.lastBulkUnlock
+      .mockResolvedValueOnce(null) // the count
+      .mockResolvedValueOnce(NOW); // after the lost claim: the other call used it
+    expect(await guard.gate("u", auth, complete, plain)).toEqual({
+      kind: "proceed",
+    });
+  });
+
+  it("admits exactly the limit from a parallel batch the activity log hasn't seen yet, and asks once for the rest", async () => {
+    // Nothing is logged yet (the log is written after a call finishes).
+    activity.recentTools.mockResolvedValue([]);
+    let created = false;
+    approvals.findLiveBulk.mockImplementation(async () =>
+      created ? approval("PENDING") : null,
+    );
+    approvals.createBulk.mockImplementation(async () => {
+      created = true;
+      return approval("PENDING");
+    });
+    approvals.waitForDecision.mockResolvedValue(approval("PENDING"));
+
+    const results = await Promise.all(
+      Array.from({ length: 15 }, () => guard.gate("u", auth, complete, plain)),
+    );
+
+    expect(results.filter((r) => r === undefined)).toHaveLength(
+      BULK_WRITE_LIMIT,
+    );
+    expect(
+      results.filter(
+        (r) => r?.kind === "result" && r.outcome === "APPROVAL_NEEDED",
+      ),
+    ).toHaveLength(15 - BULK_WRITE_LIMIT);
+    expect(approvals.createBulk).toHaveBeenCalledTimes(1);
+    // The approval lists the tools it counted.
+    expect(approvals.createBulk.mock.calls[0]![2]).toEqual(ten);
+  });
+
+  it("counts per client, so another client's writes don't count", async () => {
+    activity.recentTools.mockResolvedValue([]);
+    const other = {
+      ...auth,
+      clientId: "https://other.test/client",
+    } as AuthInfo;
+    for (let i = 0; i < BULK_WRITE_LIMIT; i++) {
+      expect(await guard.gate("u", auth, complete, plain)).toBeUndefined();
+    }
+    expect(await guard.gate("u", other, complete, plain)).toBeUndefined();
+  });
+
+  it("starts a new count after the user let the client carry on", async () => {
+    activity.recentTools.mockResolvedValue([]);
+    for (let i = 0; i < BULK_WRITE_LIMIT; i++) {
+      await guard.gate("u", auth, complete, plain);
+    }
+    approvals.createBulk.mockResolvedValue(approval("PENDING"));
+    approvals.waitForDecision.mockResolvedValue(approval("PENDING"));
+    expect(await guard.gate("u", auth, complete, plain)).toMatchObject({
+      kind: "result",
+    });
+    // The user approved a moment later: the admitted writes before it don't count.
+    approvals.now.mockReturnValue(new Date(NOW.getTime() + 1000));
+    approvals.lastBulkUnlock.mockResolvedValue(new Date(NOW.getTime() + 500));
+    expect(await guard.gate("u", auth, complete, plain)).toBeUndefined();
+  });
 });

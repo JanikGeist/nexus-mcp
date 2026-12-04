@@ -489,6 +489,8 @@ describe("API tools (e2e)", () => {
           }),
         },
       ]);
+      // A sensitive tool has its own approval; the bulk-write guard never sees it.
+      expect(bulkCalls).toEqual([]);
       expect(activity).toEqual([
         expect.objectContaining({
           tool: "todos.delete",
