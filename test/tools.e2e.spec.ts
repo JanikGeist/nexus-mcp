@@ -42,11 +42,16 @@ describe("API tools (e2e)", () => {
   const bulkCalls: string[] = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
+  // What the simulated service answers (a bare array does not match the todos_list schema).
+  const defaultBody: unknown = [{ id: ID, title: "Buy milk", status: "OPEN" }];
+  let apiBody: unknown = defaultBody;
 
   beforeAll(async () => {
     process.env["MCP_SPEC_SOURCES"] =
       "todos=http://nexus-todos:3000/openapi.json";
     process.env["MCP_CLIENT_SECRET"] = "mcp-secret";
+    // Every test connects and calls: more than the default 60 a minute.
+    process.env["MCP_RATE_LIMIT_PER_MINUTE"] = "1000";
     realm = await realmKeys();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
@@ -107,9 +112,7 @@ describe("API tools (e2e)", () => {
       apiCalls.push(
         `${init!.method} ${String(url)} ${(init!.headers as Record<string, string>)["authorization"]?.slice(0, 12)}${init!.body ? ` ${String(init!.body)}` : ""}`,
       );
-      return new Response(
-        JSON.stringify([{ id: ID, title: "Buy milk", status: "OPEN" }]),
-      );
+      return new Response(JSON.stringify(apiBody));
     };
 
     configureApp(app);
@@ -120,6 +123,7 @@ describe("API tools (e2e)", () => {
   afterAll(async () => {
     delete process.env["MCP_SPEC_SOURCES"];
     delete process.env["MCP_CLIENT_SECRET"];
+    delete process.env["MCP_RATE_LIMIT_PER_MINUTE"];
     await app.close();
   });
 
@@ -132,6 +136,7 @@ describe("API tools (e2e)", () => {
     apiCalls.length = 0;
     exchangedScopes.length = 0;
     responses.length = 0;
+    apiBody = defaultBody;
   });
 
   async function connect(
@@ -194,6 +199,23 @@ describe("API tools (e2e)", () => {
         type: "object",
         additionalProperties: false,
       });
+      // The result shape is told up front, for the routes that declare one.
+      expect(list.outputSchema).toMatchObject({
+        type: "object",
+        required: ["items", "nextCursor"],
+        properties: {
+          items: { type: "array", items: { type: "object" } },
+          nextCursor: { type: ["string", "null"] },
+        },
+      });
+      expect(
+        tools.find((t) => t.name === "todos_get")!.outputSchema,
+      ).toBeDefined();
+      for (const name of ["todos_delete", "todos_labels", "nexus_whoami"]) {
+        expect(
+          tools.find((t) => t.name === name)!.outputSchema,
+        ).toBeUndefined();
+      }
     } finally {
       await client.close();
     }
@@ -223,6 +245,74 @@ describe("API tools (e2e)", () => {
       }
     },
   );
+
+  describe("structured results", () => {
+    const page = {
+      items: [
+        {
+          id: ID,
+          title: "Buy <b>milk</b> & eggs",
+          description: null,
+          dueDate: "2026-10-04T00:00:00.000Z",
+          priority: 2,
+          status: "OPEN",
+          labels: [{ id: ID, name: "Home", color: null }],
+        },
+      ],
+      nextCursor: null,
+    };
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "returns the page as structuredContent next to the framed text over %s",
+      async (_label, mode) => {
+        apiBody = page;
+        const client = await connect(mode);
+        try {
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBeFalsy();
+          // The data as the service sent it (unescaped), marked as untrusted.
+          expect(result.structuredContent).toEqual(page);
+          expect(result._meta).toMatchObject({ "nexus/trust": "data" });
+          const text = (result.content as Array<{ text: string }>)[0]!.text;
+          expect(text).toMatch(/^<nexus-data-[0-9a-f]{8} tool="todos_list">/);
+          expect(text).toContain("\\u003cb\\u003e");
+        } finally {
+          await client.close();
+        }
+      },
+    );
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "answers text only, not a protocol error, when the result does not match the schema over %s",
+      async (_label, mode) => {
+        apiBody = { items: [{ id: ID, title: 7 }], nextCursor: null };
+        const client = await connect(mode);
+        try {
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBeFalsy();
+          expect(result.structuredContent).toBeUndefined();
+          expect(result._meta?.["nexus/trust"]).toBeUndefined();
+          expect(
+            (result.content as Array<{ text: string }>)[0]!.text,
+          ).toContain('"title": 7');
+        } finally {
+          await client.close();
+        }
+      },
+    );
+  });
 
   it.each([
     ["an extra property", "todos_list", { day: "2026-10-04", admin: true }],

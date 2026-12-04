@@ -15,6 +15,7 @@ import type { ActivityOutcome } from "../connections/activity.service";
 import { framed, type ApiToolRunner } from "../tools/api-tool-runner";
 import { SERVER_INSTRUCTIONS, dateContext, writePermissions } from "./whoami";
 import type { ApiTool } from "../tools/openapi-tools";
+import { outputValidator } from "../tools/output-schema";
 
 export const SERVER_INFO = { name: "nexus-of-constructs", version: "1.0.0" };
 
@@ -72,6 +73,14 @@ export function buildMcpServer(
   const server = new McpServer(SERVER_INFO, {
     instructions: SERVER_INSTRUCTIONS,
   });
+  // The SDK refuses a result without `structuredContent` for a tool that has
+  // an output schema. The runner checks every result against the schema itself
+  // and, if it doesn't conform, sends text only (never an invalid structured
+  // result), so the SDK's own check, which would turn that into a protocol
+  // error, is switched off. tools.e2e pins this against SDK upgrades.
+  (
+    server as unknown as { validateToolOutput: () => Promise<void> }
+  ).validateToolOutput = async () => undefined;
 
   server.registerTool(
     "nexus_whoami",
@@ -108,6 +117,7 @@ export function buildMcpServer(
     for (const tool of apiTools) {
       const readOnly = tool.method === "GET";
       const needsGrant = tool.scope !== READ_SCOPE;
+      const output = outputValidator(tool);
       server.registerTool(
         tool.name,
         {
@@ -118,6 +128,7 @@ export function buildMcpServer(
             fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
             () => hooks?.record(tool.name, "INVALID_INPUT"),
           ),
+          ...(output ? { outputSchema: output } : {}),
           annotations: {
             readOnlyHint: readOnly,
             ...(readOnly ? {} : { destructiveHint: tool.hints.destructive }),

@@ -1,0 +1,1513 @@
+{
+ "openapi": "3.0.0",
+ "paths": {
+  "/labels": {
+   "post": {
+    "operationId": "LabelsController_create",
+    "parameters": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateLabelDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Labels"
+    ],
+    "x-mcp": {
+     "name": "label_create",
+     "description": "Creates a todo label (e.g. \"Garden\"); label names are unique per user, so an existing name is refused with 409 (look in todos_labels first). color is an optional hex color like #22c55e. Use the returned id as labelId or in labelIds of todos_create, todos_update and todos_recurring_create.",
+     "scope": "todos:write"
+    }
+   },
+   "get": {
+    "operationId": "LabelsController_list",
+    "parameters": [
+     {
+      "name": "cursor",
+      "required": false,
+      "in": "query",
+      "description": "`nextCursor` of the previous page.",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "required": false,
+      "in": "query",
+      "description": "Items per page (default 50, max 200).",
+      "schema": {
+       "minimum": 1,
+       "maximum": 200,
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelPage"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Labels"
+    ],
+    "x-mcp": {
+     "name": "labels",
+     "description": "Lists the user's todo labels (id, name, color); use an id as labelId when listing todos. Returns { items, nextCursor }; pass nextCursor as cursor for more."
+    }
+   }
+  },
+  "/labels/{id}": {
+   "get": {
+    "operationId": "LabelsController_get",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelDetailView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Labels"
+    ],
+    "x-mcp": {
+     "name": "label_get",
+     "description": "One of the user's labels by its id (from todos_labels), with todoCount, the number of todos that carry it, and recurringTodoCount."
+    }
+   },
+   "patch": {
+    "operationId": "LabelsController_update",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateLabelDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LabelView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Labels"
+    ],
+    "x-mcp": {
+     "name": "label_rename",
+     "description": "Renames one of the user's labels and/or changes its color (id from todos_labels); only the fields passed change, color null removes the color. The label stays on its todos. A name that another label already has is refused with 409.",
+     "scope": "todos:write",
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   },
+   "delete": {
+    "operationId": "LabelsController_delete",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "tags": [
+     "Labels"
+    ],
+    "x-mcp": {
+     "name": "label_delete",
+     "description": "Deletes one of the user's labels (id from todos_labels). The todos that carry it are kept, only without the label. The user approves every deletion on an approval page first; if the result says approval is needed, tell them and call this again with the same id once they approved.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/labels/{id}",
+      "title": "name",
+      "details": [
+       "todoCount",
+       "recurringTodoCount"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/recurring": {
+   "post": {
+    "operationId": "RecurringController_create",
+    "parameters": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateRecurringTodoDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecurringTodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Recurring"
+    ],
+    "x-mcp": {
+     "name": "recurring_create",
+     "description": "Creates a repeating todo (a template): the service then creates one todo per matching day, today and the next two weeks at once and later every night. Use it for \"every Monday take out the trash\"; for a single todo use todos_create. frequency is DAILY, WEEKLY (needs byWeekday) or MONTHLY (needs dayOfMonth); interval repeats every N periods (default 1). byWeekday uses 0 = Sunday, 1 = Monday \u2026 6 = Saturday. Examples: every Monday = WEEKLY + byWeekday [1]; Mon/Wed/Fri = WEEKLY + [1,3,5]; every other week on Friday = WEEKLY + interval 2 + [5]; the 1st of every month = MONTHLY + dayOfMonth 1 (months without that day are skipped); every day = DAILY. startDate is the first day it may produce a todo (YYYY-MM-DD, Europe/Berlin; today's date comes from nexus_whoami), endDate optionally the last. priority is 1 = Low \u2026 4 = Urgent (default 2); labelIds are ids from todos_labels. Returns the template; see todos_recurring_list for the user's existing ones before adding a duplicate.",
+     "scope": "todos:write"
+    }
+   },
+   "get": {
+    "operationId": "RecurringController_list",
+    "parameters": [
+     {
+      "name": "cursor",
+      "required": false,
+      "in": "query",
+      "description": "`nextCursor` of the previous page.",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "required": false,
+      "in": "query",
+      "description": "Items per page (default 50, max 200).",
+      "schema": {
+       "minimum": 1,
+       "maximum": 200,
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecurringTodoPage"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Recurring"
+    ],
+    "x-mcp": {
+     "name": "recurring_list",
+     "description": "Lists the user's repeating todos (templates) with their rule (frequency, interval, byWeekday, dayOfMonth, startDate, endDate), labels and whether they are active; newest first. Returns { items, nextCursor }: pass nextCursor as cursor for more. Use an id for todos_recurring_get, todos_recurring_pause or todos_recurring_delete."
+    }
+   }
+  },
+  "/recurring/{id}": {
+   "get": {
+    "operationId": "RecurringController_get",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecurringTodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Recurring"
+    ],
+    "x-mcp": {
+     "name": "recurring_get",
+     "description": "One of the user's repeating todos by its id (from todos_recurring_list), with its rule, labels and active flag."
+    }
+   },
+   "delete": {
+    "operationId": "RecurringController_delete",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     {
+      "name": "purgeFuture",
+      "required": false,
+      "in": "query",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "tags": [
+     "Recurring"
+    ],
+    "x-mcp": {
+     "name": "recurring_delete",
+     "description": "Deletes one of the user's repeating todos (the template, id from todos_recurring_list) for good, so nothing new is created. Todos it already created stay as ordinary todos; pass purgeFuture=true to also delete its upcoming open ones. To stop it only for now, use todos_recurring_pause. The user approves every deletion on an approval page first; if the result says approval is needed, tell them and call this again with the same arguments once they approved.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/recurring/{id}",
+      "title": "title",
+      "details": [
+       "frequency",
+       "interval",
+       "byWeekday",
+       "dayOfMonth",
+       "active"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/recurring/{id}/pause": {
+   "post": {
+    "operationId": "RecurringController_pause",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecurringTodoView"
+        }
+       }
+      }
+     }
+    },
+    "summary": "The AI connector's way to stop a repeating todo: PATCH carries many more fields.",
+    "tags": [
+     "Recurring"
+    ],
+    "x-mcp": {
+     "name": "recurring_pause",
+     "description": "Pauses one of the user's repeating todos (id from todos_recurring_list): no new todos are created from it, and its upcoming open todos are removed; todos already done or overdue stay. Use it for \"stop the weekly gym todo\" when it may come back; todos_recurring_delete removes the template itself. The user approves every pause on an approval page first; if the result says approval is needed, tell them and call this again with the same id once they approved.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/recurring/{id}",
+      "title": "title",
+      "details": [
+       "frequency",
+       "interval",
+       "byWeekday",
+       "dayOfMonth",
+       "active"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/": {
+   "post": {
+    "operationId": "TodosController_create",
+    "parameters": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateTodoDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "create",
+     "description": "Creates a todo for the user. dueDate is the day it is due (YYYY-MM-DD, Europe/Berlin; today's date comes from nexus_whoami); leave it out for a backlog item without a day. A todo due today also sends the user a push notification. priority is 1 = Low, 2 = Medium, 3 = High, 4 = Urgent (default 2). labelIds are ids from todos_labels. For repeating todos (every Monday, every month) use todos_recurring_create instead. Groceries and shopping items belong in meals_shopping_add, not here.",
+     "scope": "todos:write"
+    }
+   },
+   "get": {
+    "operationId": "TodosController_list",
+    "parameters": [
+     {
+      "name": "day",
+      "required": false,
+      "in": "query",
+      "description": "Exact due day (YYYY-MM-DD), not together with from/to. Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "required": false,
+      "in": "query",
+      "description": "First due day of a range (YYYY-MM-DD, inclusive). Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "required": false,
+      "in": "query",
+      "description": "Last due day of a range (YYYY-MM-DD, inclusive). Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "name": "completedFrom",
+      "required": false,
+      "in": "query",
+      "description": "Only todos finished on or after this day (YYYY-MM-DD); implies DONE. Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "name": "completedTo",
+      "required": false,
+      "in": "query",
+      "description": "Only todos finished on or before this day (YYYY-MM-DD, inclusive); implies DONE. Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "name": "undated",
+      "required": false,
+      "in": "query",
+      "description": "true: only todos without a due day (the backlog); false: only dated ones.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "q",
+      "required": false,
+      "in": "query",
+      "description": "Words to find in the title or the description (case and accent insensitive).",
+      "schema": {
+       "maxLength": 100,
+       "pattern": "\\S",
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "required": false,
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "OPEN",
+        "DONE"
+       ]
+      }
+     },
+     {
+      "name": "priority",
+      "required": false,
+      "in": "query",
+      "schema": {
+       "minimum": 1,
+       "maximum": 4,
+       "type": "number"
+      }
+     },
+     {
+      "name": "labelId",
+      "required": false,
+      "in": "query",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "required": false,
+      "in": "query",
+      "description": "`nextCursor` of the previous page.",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "required": false,
+      "in": "query",
+      "description": "Items per page (default 50, max 200).",
+      "schema": {
+       "minimum": 1,
+       "maximum": 200,
+       "type": "number"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoPage"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "list",
+     "description": "Lists the user's todos. Find a todo by words in its title or description with q (case and accent insensitive, e.g. q=steuer finds \"Steuererkl\u00e4rung\"). Filter by day (YYYY-MM-DD, the day a todo is due; not together with from/to), by a from/to range of due days, by undated=true (only backlog todos without a due day), by status (OPEN or DONE; pass status=OPEN unless the user asks for finished todos, otherwise both come back), by priority (1 = Low, 2 = Medium, 3 = High, 4 = Urgent) or by labelId. To see what was finished, pass completedFrom and/or completedTo (YYYY-MM-DD, inclusive): \"what did I finish yesterday\" is completedFrom=completedTo=<yesterday>; these list finished todos newest first and can't be combined with status=OPEN. For today's todos pass day=<today>; for overdue ones pass to=<yesterday> and status=OPEN. Days are Europe/Berlin (call nexus_whoami for today's date). Returns { items, nextCursor }: at most limit todos (default 50, max 200), without their description (todos_get has it); when nextCursor is not null, pass it as cursor for the next page."
+    }
+   }
+  },
+  "/{id}": {
+   "get": {
+    "operationId": "TodosController_get",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "get",
+     "description": "One of the user's todos by its id, with its labels and description. Only needed for an id from elsewhere or to read the description: todos_list returns todos without their description."
+    }
+   },
+   "delete": {
+    "operationId": "TodosController_delete",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "delete",
+     "description": "Deletes one of the user's todos for good. The user approves every deletion on an approval page first; if the result says approval is needed, tell them and call this again with the same id once they approved. To delete several todos, use todos_delete_many instead: one approval for all of them.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/{id}",
+      "title": "title",
+      "details": [
+       "dueDate"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/{id}/fields": {
+   "patch": {
+    "operationId": "TodosController_updateFields",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateTodoFieldsDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "update",
+     "description": "Changes one of the user's todos; only the fields passed change. dueDate is YYYY-MM-DD, or null to move the todo to the backlog; description replaces the text but cannot be cleared here (use todos_clear_description); priority is 1 = Low \u2026 4 = Urgent; labelIds replaces all labels (ids from todos_labels).",
+     "scope": "todos:write",
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/{id}/description/clear": {
+   "post": {
+    "operationId": "TodosController_clearDescription",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "clear_description",
+     "description": "Clears the description of one of the user's todos. The user approves every clearing on an approval page first; if the result says approval is needed, tell them and call this again with the same id once they approved. To replace the description with other text, use todos_update.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/{id}",
+      "title": "title",
+      "details": [
+       "description",
+       "dueDate"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/batch-delete": {
+   "post": {
+    "operationId": "TodosController_deleteMany",
+    "parameters": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchDeleteTodosDto"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "delete_many",
+     "description": "Deletes several of the user's todos (up to 20) for good, all or none: if one id isn't theirs, nothing is deleted. The user approves the whole list once on an approval page; if the result says approval is needed, tell them and call this again with exactly the same ids once they approved. For a single todo use todos_delete.",
+     "scope": "todos:write",
+     "sensitive": true,
+     "preview": {
+      "path": "/api/todos/{ids}",
+      "title": "title",
+      "details": [
+       "dueDate"
+      ]
+     },
+     "destructiveHint": true,
+     "idempotentHint": false
+    }
+   }
+  },
+  "/{id}/complete": {
+   "post": {
+    "operationId": "TodosController_complete",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "complete",
+     "description": "Marks one of the user's todos as done. Does nothing if it is already done, so repeating it is safe.",
+     "scope": "todos:write",
+     "destructiveHint": false,
+     "idempotentHint": true
+    }
+   }
+  },
+  "/{id}/uncomplete": {
+   "post": {
+    "operationId": "TodosController_uncomplete",
+    "parameters": [
+     {
+      "name": "id",
+      "required": true,
+      "in": "path",
+      "schema": {
+       "format": "uuid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "description": "",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TodoView"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "Todos"
+    ],
+    "x-mcp": {
+     "name": "uncomplete",
+     "description": "Marks one of the user's done todos as open again. Does nothing if it is already open.",
+     "scope": "todos:write",
+     "destructiveHint": false,
+     "idempotentHint": true
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "CreateLabelDto": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "The label's name; names are unique per user"
+     },
+     "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "nullable": false,
+      "description": "Hex color like #22c55e; leave out for none"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "LabelView": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "ownerUserId": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "color": {
+      "type": "string",
+      "nullable": true,
+      "description": "Hex color."
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "ownerUserId",
+     "name",
+     "color",
+     "createdAt",
+     "updatedAt"
+    ]
+   },
+   "LabelPage": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LabelView"
+      }
+     },
+     "nextCursor": {
+      "type": "string",
+      "nullable": true,
+      "description": "Pass as cursor for the next page; null on the last one."
+     }
+    },
+    "required": [
+     "items",
+     "nextCursor"
+    ]
+   },
+   "LabelDetailView": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "ownerUserId": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "color": {
+      "type": "string",
+      "nullable": true,
+      "description": "Hex color."
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "todoCount": {
+      "type": "integer"
+     },
+     "recurringTodoCount": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "ownerUserId",
+     "name",
+     "color",
+     "createdAt",
+     "updatedAt",
+     "todoCount",
+     "recurringTodoCount"
+    ]
+   },
+   "UpdateLabelDto": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "nullable": false,
+      "description": "The new name; names are unique per user"
+     },
+     "color": {
+      "type": "string",
+      "nullable": true,
+      "description": "Hex color like #22c55e; null removes the color",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+     }
+    }
+   },
+   "CreateRecurringTodoDto": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 5000,
+      "nullable": false
+     },
+     "priority": {
+      "type": "integer",
+      "description": "1 = Low, 2 = Medium, 3 = High, 4 = Urgent (default 2)",
+      "minimum": 1,
+      "maximum": 4,
+      "nullable": false
+     },
+     "frequency": {
+      "enum": [
+       "DAILY",
+       "WEEKLY",
+       "MONTHLY"
+      ],
+      "type": "string",
+      "description": "DAILY needs nothing more; WEEKLY needs byWeekday; MONTHLY needs dayOfMonth"
+     },
+     "interval": {
+      "type": "integer",
+      "description": "Repeat every N days / weeks / months (default 1; 2 with WEEKLY is every other week)",
+      "minimum": 1,
+      "maximum": 365,
+      "nullable": false
+     },
+     "byWeekday": {
+      "type": "array",
+      "description": "Weekdays, 0 = Sunday, 1 = Monday \u2026 6 = Saturday. Required for WEEKLY (e.g. [1] every Monday, [1,3,5] Mon/Wed/Fri)",
+      "minimum": 0,
+      "maximum": 6,
+      "uniqueItems": true,
+      "items": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 6
+      },
+      "nullable": false
+     },
+     "dayOfMonth": {
+      "type": "integer",
+      "description": "Day of the month (1-31). Required for MONTHLY; months without that day (e.g. the 31st) are skipped",
+      "minimum": 1,
+      "maximum": 31,
+      "nullable": false
+     },
+     "startDate": {
+      "type": "string",
+      "format": "date",
+      "description": "First day the rule may produce a todo (YYYY-MM-DD, Europe/Berlin; today's date comes from nexus_whoami)"
+     },
+     "endDate": {
+      "type": "string",
+      "format": "date",
+      "description": "Last day (YYYY-MM-DD, not before startDate); leave out to repeat forever"
+     },
+     "labelIds": {
+      "uniqueItems": true,
+      "nullable": false,
+      "description": "Ids from todos_labels; every generated todo gets them",
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    },
+    "required": [
+     "title",
+     "frequency",
+     "startDate"
+    ]
+   },
+   "RecurringTodoView": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "ownerUserId": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string",
+      "nullable": true
+     },
+     "priority": {
+      "type": "integer",
+      "description": "1 Low \u2026 4 Urgent."
+     },
+     "frequency": {
+      "type": "string",
+      "enum": [
+       "DAILY",
+       "WEEKLY",
+       "MONTHLY"
+      ]
+     },
+     "interval": {
+      "type": "integer"
+     },
+     "byWeekday": {
+      "description": "Weekdays, 0 = Sunday \u2026 6 = Saturday (WEEKLY).",
+      "type": "array",
+      "items": {
+       "type": "number"
+      }
+     },
+     "dayOfMonth": {
+      "type": "integer",
+      "nullable": true
+     },
+     "startDate": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "endDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "active": {
+      "type": "boolean"
+     },
+     "lastMaterializedDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "labels": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LabelView"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "ownerUserId",
+     "title",
+     "description",
+     "priority",
+     "frequency",
+     "interval",
+     "byWeekday",
+     "dayOfMonth",
+     "startDate",
+     "endDate",
+     "active",
+     "lastMaterializedDate",
+     "createdAt",
+     "updatedAt",
+     "labels"
+    ]
+   },
+   "RecurringTodoPage": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/RecurringTodoView"
+      }
+     },
+     "nextCursor": {
+      "type": "string",
+      "nullable": true,
+      "description": "Pass as cursor for the next page; null on the last one."
+     }
+    },
+    "required": [
+     "items",
+     "nextCursor"
+    ]
+   },
+   "UpdateRecurringTodoDto": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 5000
+     },
+     "priority": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 4
+     },
+     "frequency": {
+      "type": "string",
+      "enum": [
+       "DAILY",
+       "WEEKLY",
+       "MONTHLY"
+      ]
+     },
+     "interval": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 365
+     },
+     "byWeekday": {
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+       "type": "number",
+       "maximum": 6,
+       "minimum": 0
+      }
+     },
+     "dayOfMonth": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 31
+     },
+     "startDate": {
+      "type": "string"
+     },
+     "endDate": {
+      "type": "string",
+      "nullable": true,
+      "description": "Pass null to make the recurrence open-ended again."
+     },
+     "active": {
+      "type": "boolean"
+     },
+     "labelIds": {
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    }
+   },
+   "CreateTodoDto": {
+    "type": "object",
+    "properties": {
+     "dueDate": {
+      "type": "string",
+      "description": "Day the todo is due (YYYY-MM-DD). Today's date comes from nexus_whoami (days are Europe/Berlin). Omit for a backlog item.",
+      "format": "date"
+     },
+     "priority": {
+      "type": "integer",
+      "description": "Severity rank: 1=Low, 2=Medium, 3=High, 4=Urgent.",
+      "minimum": 1,
+      "maximum": 4
+     },
+     "labelIds": {
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 5000
+     }
+    },
+    "required": [
+     "title"
+    ]
+   },
+   "TodoView": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "ownerUserId": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string",
+      "nullable": true,
+      "description": "Only on a single todo, not in a list."
+     },
+     "dueDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true,
+      "description": "The day it is due (midnight UTC of that date); null = backlog."
+     },
+     "priority": {
+      "type": "integer",
+      "description": "1 Low, 2 Medium, 3 High, 4 Urgent."
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "OPEN",
+       "DONE"
+      ]
+     },
+     "completedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "recurringTodoId": {
+      "type": "string",
+      "nullable": true
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "labels": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LabelView"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "ownerUserId",
+     "title",
+     "dueDate",
+     "priority",
+     "status",
+     "completedAt",
+     "recurringTodoId",
+     "createdAt",
+     "updatedAt",
+     "labels"
+    ]
+   },
+   "TodoPage": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TodoView"
+      }
+     },
+     "nextCursor": {
+      "type": "string",
+      "nullable": true,
+      "description": "Pass as cursor for the next page; null on the last one."
+     }
+    },
+    "required": [
+     "items",
+     "nextCursor"
+    ]
+   },
+   "UpdateTodoDto": {
+    "type": "object",
+    "properties": {
+     "dueDate": {
+      "type": "string",
+      "nullable": true,
+      "description": "Day the todo is due (YYYY-MM-DD), or null for the backlog. Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "format": "date"
+     },
+     "priority": {
+      "type": "integer",
+      "description": "Severity rank: 1=Low, 2=Medium, 3=High, 4=Urgent.",
+      "minimum": 1,
+      "maximum": 4
+     },
+     "labelIds": {
+      "description": "Replaces the todo's label set entirely.",
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "description": {
+      "type": "string",
+      "nullable": true,
+      "description": "Pass null to clear the description.",
+      "maxLength": 5000
+     }
+    }
+   },
+   "UpdateTodoFieldsDto": {
+    "type": "object",
+    "properties": {
+     "dueDate": {
+      "type": "string",
+      "nullable": true,
+      "description": "Day the todo is due (YYYY-MM-DD), or null for the backlog. Today's date comes from nexus_whoami (days are Europe/Berlin).",
+      "format": "date"
+     },
+     "priority": {
+      "type": "integer",
+      "description": "Severity rank: 1=Low, 2=Medium, 3=High, 4=Urgent.",
+      "minimum": 1,
+      "maximum": 4
+     },
+     "labelIds": {
+      "description": "Replaces the todo's label set entirely.",
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "description": {
+      "type": "string",
+      "description": "Replaces the description; absent leaves it unchanged. Not nullable.",
+      "maxLength": 5000,
+      "pattern": "\\S",
+      "nullable": false,
+      "minLength": 1
+     }
+    }
+   },
+   "BatchDeleteTodosDto": {
+    "type": "object",
+    "properties": {
+     "ids": {
+      "description": "The todos to delete: all of them, or none if one isn't the caller's.",
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    },
+    "required": [
+     "ids"
+    ]
+   }
+  }
+ }
+}

@@ -1,3 +1,17 @@
+/** A JSON response that refers to a component schema. */
+function json(status: string, schema: string) {
+  return {
+    [status]: {
+      description: "",
+      content: {
+        "application/json": {
+          schema: { $ref: `#/components/schemas/${schema}` },
+        },
+      },
+    },
+  };
+}
+
 /** Shape of nexus-todos' /openapi.json with @McpTool, trimmed to what the tool builder reads. */
 export function todosSpec(): Record<string, unknown> {
   return {
@@ -27,6 +41,7 @@ export function todosSpec(): Record<string, unknown> {
             },
             { name: "x-trace", in: "header", schema: { type: "string" } },
           ],
+          responses: json("200", "TodoPage"),
           "x-mcp": { name: "list", description: "Lists the user's todos." },
         },
         post: {
@@ -38,6 +53,7 @@ export function todosSpec(): Record<string, unknown> {
               },
             },
           },
+          responses: json("201", "TodoView"),
           "x-mcp": {
             name: "create",
             description: "Creates a todo.",
@@ -55,6 +71,7 @@ export function todosSpec(): Record<string, unknown> {
               schema: { type: "string", format: "uuid" },
             },
           ],
+          responses: json("200", "TodoView"),
           "x-mcp": { name: "get", description: "One todo." },
         },
         patch: {
@@ -74,6 +91,7 @@ export function todosSpec(): Record<string, unknown> {
               },
             },
           },
+          responses: json("200", "TodoView"),
           "x-mcp": {
             name: "update",
             description: "Changes a todo.",
@@ -89,6 +107,7 @@ export function todosSpec(): Record<string, unknown> {
               schema: { type: "string", format: "uuid" },
             },
           ],
+          responses: { "204": { description: "" } },
           "x-mcp": {
             name: "delete",
             description: "Deletes a todo.",
@@ -112,6 +131,7 @@ export function todosSpec(): Record<string, unknown> {
               schema: { type: "string", format: "uuid" },
             },
           ],
+          responses: json("201", "TodoView"),
           "x-mcp": {
             name: "complete",
             description: "Marks a todo as done.",
@@ -144,6 +164,42 @@ export function todosSpec(): Record<string, unknown> {
             },
           },
           required: ["title"],
+        },
+        TodoView: {
+          type: "object",
+          properties: {
+            id: { type: "string", format: "uuid" },
+            title: { type: "string" },
+            description: { type: "string", nullable: true },
+            dueDate: { type: "string", format: "date-time", nullable: true },
+            priority: { type: "integer" },
+            status: { type: "string", enum: ["OPEN", "DONE"] },
+            labels: {
+              type: "array",
+              items: { $ref: "#/components/schemas/LabelView" },
+            },
+          },
+          required: ["id", "title", "dueDate", "priority", "status", "labels"],
+        },
+        LabelView: {
+          type: "object",
+          properties: {
+            id: { type: "string", format: "uuid" },
+            name: { type: "string" },
+            color: { type: "string", nullable: true },
+          },
+          required: ["id", "name", "color"],
+        },
+        TodoPage: {
+          type: "object",
+          properties: {
+            items: {
+              type: "array",
+              items: { $ref: "#/components/schemas/TodoView" },
+            },
+            nextCursor: { type: "string", nullable: true },
+          },
+          required: ["items", "nextCursor"],
         },
         UpdateTodoDto: {
           type: "object",

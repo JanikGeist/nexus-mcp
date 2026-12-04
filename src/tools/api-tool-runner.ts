@@ -12,6 +12,7 @@ import type { ApiTool } from "./openapi-tools";
 import { READ_SCOPE } from "../config/mcp-config";
 import type { ActivityOutcome } from "../connections/activity.service";
 import { requestFingerprint } from "../approvals/request-fingerprint";
+import { TRUST_META, outputProblem } from "./output-schema";
 
 /** How long a read may wait for the Nexus service. */
 export const READ_TIMEOUT_MS = 15_000;
@@ -164,11 +165,41 @@ export class ApiToolRunner {
         status,
       );
     }
-    const result = success(tool.name, data, tool.method !== "GET");
+    const shown = success(tool.name, data, tool.method !== "GET");
+    const result = await this.structured(tool, shown.result, shown.value);
     // A refused (oversized) result is an error for the model, and in the log.
     return result.isError
       ? { result, outcome: "API_ERROR", status }
       : { result, outcome: "OK", status };
+  }
+
+  /**
+   * Adds `structuredContent` (the very data the text block shows, shortened
+   * the same way) to a result, only for a tool with an output schema and only
+   * when the data conforms to it. A result that doesn't conform (the service
+   * changed without nexus-mcp reloading its spec, or the schema is wrong) is
+   * returned as text only and logged: never a structured result that breaks
+   * the schema the client was promised. `_meta` marks it as untrusted data.
+   */
+  private async structured(
+    tool: ApiTool,
+    result: CallToolResult,
+    value: unknown,
+  ): Promise<CallToolResult> {
+    if (!tool.outputSchema || result.isError || value === undefined)
+      return result;
+    const problem = await outputProblem(tool, value);
+    if (problem !== undefined) {
+      this.logger.warn(
+        `${tool.name}: the result does not match the output schema, sent as text only: ${problem}`,
+      );
+      return result;
+    }
+    return {
+      ...result,
+      structuredContent: value as Record<string, unknown>,
+      _meta: { ...TRUST_META },
+    };
   }
 
   /**
@@ -286,27 +317,33 @@ export function buildBody(
  * The service's data, framed as untrusted (TKT-130): a tag name with a random
  * suffix per response, which no stored text can know in advance, and JSON
  * whose `<`, `>` and `&` are written as `\u003c`, `\u003e`, `\u0026` (still
- * the same JSON), so no field can close the block or open a new one. No
- * `structuredContent` until the tools have output schemas (TKT-180).
+ * the same JSON), so no field can close the block or open a new one.
+ * `value` is what the block shows (a long list shortened), for the tool's
+ * `structuredContent` when it has an output schema (TKT-180).
  */
 function success(
   toolName: string,
   data: unknown,
   wrote = false,
-): CallToolResult {
+): { result: CallToolResult; value?: unknown } {
   const fitted = fit(data);
   if (fitted.tooLarge) {
-    return failure(
-      `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
-        `so nothing is shown: a shortened text could be written back by mistake. ` +
-        `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.` +
-        (wrote
-          ? " The request itself WAS carried out; only its response is too large. Do not repeat it."
-          : ""),
-    );
+    return {
+      result: failure(
+        `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
+          `so nothing is shown: a shortened text could be written back by mistake. ` +
+          `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.` +
+          (wrote
+            ? " The request itself WAS carried out; only its response is too large. Do not repeat it."
+            : ""),
+      ),
+    };
   }
   const { value, shown, total } = fitted;
-  return framed(toolName, value, shown, total, fitted.paged);
+  return {
+    result: framed(toolName, value, shown, total, fitted.paged),
+    value,
+  };
 }
 
 /** The data inside its untrusted-data frame (markup escaped, random tag). */

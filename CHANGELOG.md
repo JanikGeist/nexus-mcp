@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Output schemas: every tool whose service route declares a JSON object response (`@ApiOkResponse` / `@ApiCreatedResponse`) advertises it as the tool's `outputSchema` (`$ref`s inlined, `nullable` turned into JSON Schema, only the usual keywords, objects stay open for new fields; a recursive, non-object or over-24,000-character schema is skipped), and returns the result as `structuredContent` next to the framed text, with `_meta: { "nexus/trust": "data" }` marking it as untrusted data. `structuredContent` is sent only when the result validates against the schema (a shortened list still does); otherwise the result is the text block alone and a warning is logged. Tools with no response body (204) or a top-level array (`meals_ingredients`, `meals_units`) have no output schema
 - Bulk-write guard: after an AI client made 10 successful changes within 2 minutes, the next change needs the user's approval, shown on the Connected AI page and sent as a notification with the tools used; once approved, the client can carry on for the next 2 minutes
 
 ### Changed
