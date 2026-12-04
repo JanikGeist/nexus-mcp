@@ -7,6 +7,7 @@ import { GateModule } from "../src/gate/gate.module";
 import { SIGNING_KEYS } from "../src/auth/token-verifier";
 import { ToolRegistry } from "../src/tools/tool-registry";
 import { todosSpec } from "./fixtures/todos-openapi";
+import { mealsPlanSpec } from "./fixtures/meals-openapi";
 import { GateApprovals } from "../src/gate/gate-approvals";
 import { configureGate } from "../src/gate/gate.setup";
 import { requestFingerprint } from "../src/approvals/request-fingerprint";
@@ -268,6 +269,50 @@ describe("mcp-gate (e2e)", () => {
           .set("X-Forwarded-Uri", `${url.pathname}${url.search}`)
           .set("X-Forwarded-Host", "nexus.test")
           .expect(200);
+      } finally {
+        await other.close();
+      }
+    });
+
+    it("lets the approved meals_plan_clear request through, and its preview, with a date path parameter", async () => {
+      const sources = process.env["MCP_SPEC_SOURCES"];
+      process.env["MCP_SPEC_SOURCES"] =
+        "meals=http://nexus-meals:3000/openapi.json";
+      const moduleRef = await Test.createTestingModule({
+        imports: [GateModule],
+      })
+        .overrideProvider(SIGNING_KEYS)
+        .useValue(app.get(SIGNING_KEYS))
+        .overrideProvider(GateApprovals)
+        .useValue(approvals)
+        .compile();
+      const other = moduleRef.createNestApplication();
+      other.get(ToolRegistry).fetchFn = async () =>
+        new Response(JSON.stringify(mealsPlanSpec()));
+      await other.init();
+      process.env["MCP_SPEC_SOURCES"] = sources;
+      const token = await sign({
+        azp: "https://mcp.nexus.test/mcp",
+        scope: "nexus:read meals:write",
+      });
+      const go = (method: string, uri: string) =>
+        request(other.getHttpServer())
+          .get("/verify")
+          .set("Authorization", `Bearer ${token}`)
+          .set("X-Forwarded-Method", method)
+          .set("X-Forwarded-Uri", uri)
+          .set("X-Forwarded-Host", "nexus.test");
+      const clear = "/api/meals/plan/days/2026-11-30/entries";
+      try {
+        await go("GET", "/api/meals/plan/days/2026-11-30").expect(200);
+        await go("DELETE", clear).expect(403); // no approval
+        approvals.claimed.set("sub-alice", [
+          requestFingerprint("DELETE", clear, undefined),
+        ]);
+        await go("DELETE", clear).expect(200);
+        await go("DELETE", clear).expect(403); // once
+        await go("GET", "/api/meals/plan/days/2026-13-45").expect(403);
+        await go("GET", "/api/meals/plan/days/2026-11-30%2F..").expect(403);
       } finally {
         await other.close();
       }

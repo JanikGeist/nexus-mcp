@@ -1,4 +1,5 @@
 import type { ApiOperation } from "../tools/openapi-tools";
+import { isCalendarDate } from "../tools/path-formats";
 
 /** What Traefik's forwardAuth tells the gate about the original request. */
 export interface GateRequest {
@@ -87,7 +88,10 @@ function satisfies(schema: Record<string, unknown>, value: string): boolean {
   if (Array.isArray(schema["enum"]))
     return schema["enum"].map(String).includes(value);
   if (schema["format"] !== undefined) {
-    return schema["format"] === "uuid" && UUID.test(value);
+    // Only the formats a path parameter is known to take; any other is refused.
+    if (schema["format"] === "uuid") return UUID.test(value);
+    if (schema["format"] === "date") return isCalendarDate(value);
+    return false;
   }
   if (typeof schema["pattern"] === "string") {
     try {

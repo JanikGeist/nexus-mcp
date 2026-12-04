@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Tools with a date path parameter (`meals_plan_day`, `meals_plan_clear` and its preview) were refused by the mcp-gate as "not an opted-in operation": it only knew uuid parameters. It now also accepts a `format: date` parameter, strictly `YYYY-MM-DD` and a real calendar day, and the tool runner rejects an invalid date before calling the API; every other format is still refused
+
 ### Added
 
 - Output schemas: every tool whose service route declares a JSON object response (`@ApiOkResponse` / `@ApiCreatedResponse`) advertises it as the tool's `outputSchema` (`$ref`s inlined, `nullable` turned into JSON Schema, only the usual keywords, objects stay open for new fields; a recursive, non-object or over-24,000-character schema is skipped), and returns the result as `structuredContent` next to the framed text, with `_meta: { "nexus/trust": "data" }` marking it as untrusted data. `structuredContent` is sent only when the result validates against the schema (a shortened list still does); otherwise the result is the text block alone and a warning is logged. Tools with no response body (204) or a top-level array (`meals_ingredients`, `meals_units`) have no output schema

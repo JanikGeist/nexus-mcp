@@ -1,6 +1,7 @@
 import { decide } from "../../src/gate/gate-rules";
 import { buildApiOperations } from "../../src/tools/openapi-tools";
 import { todosSpec } from "../fixtures/todos-openapi";
+import { mealsPlanSpec } from "../fixtures/meals-openapi";
 
 const operations = buildApiOperations(
   {
@@ -218,5 +219,85 @@ describe("mcp-gate rules", () => {
     expect(decide(req("GET", "/api/todos"), read, [], expected).allow).toBe(
       false,
     );
+  });
+});
+
+describe("mcp-gate rules: date path parameters", () => {
+  const meals = buildApiOperations(
+    {
+      name: "meals",
+      specUrl: new URL("http://x/openapi.json"),
+      basePath: "/api/meals",
+    },
+    mealsPlanSpec(),
+    [],
+  );
+  const mealsWrite = {
+    azp: expected.clientId,
+    scope: "nexus:read meals:write",
+  };
+
+  it.each([
+    ["GET", "/api/meals/plan/days/2026-11-30"],
+    ["GET", "/api/meals/plan/days/2028-02-29"],
+    ["DELETE", "/api/meals/plan/days/2026-11-30/entries"],
+  ])("allows %s %s", (method, uri) => {
+    expect(decide(req(method, uri), mealsWrite, meals, expected)).toMatchObject(
+      { allow: true },
+    );
+  });
+
+  it.each([
+    "2026-13-45",
+    "2026-02-30",
+    "2027-02-29",
+    "2026-11-3",
+    "2026-1-30",
+    "26-11-30",
+    "2026-11-30/..",
+    "2026-11-30T00:00:00Z",
+    "%32026-11-30",
+    "2026%2D11%2D30",
+    "..",
+    "../x",
+    "x",
+    "",
+  ])("refuses the date %j", (date) => {
+    for (const [method, uri] of [
+      ["GET", `/api/meals/plan/days/${date}`],
+      ["DELETE", `/api/meals/plan/days/${date}/entries`],
+    ] as const) {
+      expect(
+        decide(req(method, uri), mealsWrite, meals, expected),
+      ).toMatchObject({ allow: false });
+    }
+  });
+
+  it("refuses other string formats", () => {
+    const spec = mealsPlanSpec() as {
+      paths: Record<
+        string,
+        Record<string, { parameters: Array<{ schema: { format: string } }> }>
+      >;
+    };
+    spec.paths["/plan/days/{date}"]!["get"]!.parameters[0]!.schema.format =
+      "date-time";
+    const other = buildApiOperations(
+      {
+        name: "meals",
+        specUrl: new URL("http://x/openapi.json"),
+        basePath: "/api/meals",
+      },
+      spec,
+      [],
+    );
+    expect(
+      decide(
+        req("GET", "/api/meals/plan/days/2026-11-30"),
+        mealsWrite,
+        other,
+        expected,
+      ),
+    ).toMatchObject({ allow: false });
   });
 });

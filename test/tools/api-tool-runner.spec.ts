@@ -15,6 +15,7 @@ import {
   fit,
 } from "../../src/tools/api-tool-runner";
 import { buildApiTools } from "../../src/tools/openapi-tools";
+import { mealsPlanSpec } from "../fixtures/meals-openapi";
 import { todosSpec } from "../fixtures/todos-openapi";
 import { requestFingerprint } from "../../src/approvals/request-fingerprint";
 import { DECISION_WAIT_MS } from "../../src/approvals/approval-flow";
@@ -39,6 +40,38 @@ const auth: AuthInfo = {
   scopes: ["nexus:read"],
   extra: { identity: { userId: "sub-1", username: "alice" } },
 };
+
+const mealsTools = buildApiTools(
+  {
+    name: "meals",
+    specUrl: new URL("http://x/openapi.json"),
+    basePath: "/api/meals",
+  },
+  mealsPlanSpec(),
+  [],
+);
+const planDay = mealsTools.find((t) => t.name === "meals_plan_day");
+
+describe("buildUrl with a date path parameter", () => {
+  it("builds the URL for a calendar day", () => {
+    expect(buildUrl(base, planDay!, { date: "2026-11-30" }).href).toBe(
+      "https://nexus.test/api/meals/plan/days/2026-11-30",
+    );
+  });
+
+  it.each([
+    "2026-13-45",
+    "2026-02-30",
+    "2026-11-3",
+    "2026-11-30/..",
+    "%32026",
+    "../x",
+    "x",
+    "",
+  ])("refuses the date %j", (date) => {
+    expect(() => buildUrl(base, planDay!, { date })).toThrow();
+  });
+});
 
 describe("buildUrl", () => {
   it("builds the public URL with query parameters and an encoded id", () => {
