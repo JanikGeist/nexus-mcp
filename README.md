@@ -57,6 +57,23 @@ The same checks run in CI on every pull request. `test/app.e2e.spec.ts` drives
 the endpoint with the official MCP client SDK in both protocol revisions; these
 tests need no database or broker.
 
+`test/fixtures/openapi/{todos,meals,vacations}.json` are the services' real
+OpenAPI documents, trimmed to their tool routes, and `test/tools/output-conformance.spec.ts`
+checks that every tool's derived output schema validates a real, anonymised
+response of that tool (`test/fixtures/results/<tool>.json`, see the README
+there; tools whose sample is not captured yet are listed in `PENDING.txt`).
+After a service changes a route or its response, regenerate the documents
+without Docker (needs each service checked out with `npm ci`):
+
+```bash
+npm run fixtures:openapi                       # ../nexus-todos, ../nexus-meals, ../nexus-vacations
+npm run fixtures:openapi -- --only meals --meals ~/src/nexus-meals
+```
+
+It runs the service's app with a mocked database through jest and the Nest
+Swagger plugin (as `nest build` does), keeps the operations that carry `x-mcp`
+and writes the files; then re-capture the samples of changed tools.
+
 ```bash
 npm run test:integration
 ```
