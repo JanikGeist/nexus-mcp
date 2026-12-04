@@ -753,7 +753,7 @@ export function previewPaths(
   );
 }
 
-/** The distinct tool names with counts, e.g. `todos.complete x8, todos.update x2`. */
+/** The distinct tool names with counts, e.g. `todos_complete x8, todos_update x2`. */
 export function summarize(tools: string[]): string {
   const counts = new Map<string, number>();
   for (const name of tools) counts.set(name, (counts.get(name) ?? 0) + 1);

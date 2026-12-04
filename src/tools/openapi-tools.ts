@@ -45,7 +45,7 @@ const METHODS: ReadonlySet<string> = new Set([
 
 /** A service operation opted in with `@McpTool` (any method). The mcp-gate allows exactly these. */
 export interface ApiOperation {
-  /** `<source>.<name>`, e.g. `todos.list`. */
+  /** `<source>_<name>`, e.g. `todos_list`: clients rewrite dots to underscores anyway, so descriptions can name tools as the model sees them. */
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
@@ -243,7 +243,7 @@ export function buildApiOperations(
         skip("a GET operation with a request body");
         continue;
       }
-      const name = `${source.name}.${extension.name}`;
+      const name = `${source.name}_${extension.name}`;
       if (tools.some((t) => t.name === name)) {
         skip(`duplicate tool name ${name}`);
         continue;
@@ -559,5 +559,38 @@ function copySchema(
   for (const keyword of SCHEMA_KEYWORDS) {
     if (schema[keyword] !== undefined) copy[keyword] = schema[keyword];
   }
+  const hint = scalarHints(schema);
+  if (hint.default !== undefined) copy["default"] = hint.default;
+  if (hint.examples !== undefined) copy["examples"] = hint.examples;
   return copy;
+}
+
+/** A `default` or `example` is shown to the model: short plain scalars of the declared type only. */
+const MAX_HINT_STRING = 100;
+const MAX_EXAMPLES = 5;
+
+function scalarHints(schema: Record<string, unknown>): {
+  default?: string | number | boolean;
+  examples?: Array<string | number | boolean>;
+} {
+  const type = schema["type"] as string;
+  const fits = (value: unknown): value is string | number | boolean => {
+    if (type === "string")
+      return typeof value === "string" && value.length <= MAX_HINT_STRING;
+    if (type === "integer") return Number.isInteger(value);
+    if (type === "number")
+      return typeof value === "number" && Number.isFinite(value);
+    return typeof value === "boolean";
+  };
+  const out: ReturnType<typeof scalarHints> = {};
+  if (fits(schema["default"])) out.default = schema["default"];
+  // OpenAPI 3.0 has `example`; 3.1 / JSON Schema has `examples`.
+  const listed = Array.isArray(schema["examples"])
+    ? schema["examples"]
+    : schema["example"] !== undefined
+      ? [schema["example"]]
+      : [];
+  const examples = listed.filter(fits).slice(0, MAX_EXAMPLES);
+  if (examples.length > 0) out.examples = examples;
+  return out;
 }

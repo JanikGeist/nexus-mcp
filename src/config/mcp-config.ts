@@ -17,7 +17,7 @@ export interface McpConfig {
   rejectedClientIds: Set<string>;
   /** Authenticated MCP requests per (user, client) and minute. */
   rateLimitPerMinute: number;
-  /** Services whose `@McpTool` operations become tools (empty = only nexus.whoami). */
+  /** Services whose `@McpTool` operations become tools (empty = only nexus_whoami). */
   specSources: SpecSource[];
   /** Public base URL of the platform: tool calls go through Traefik like any client's. */
   apiBaseUrl: URL;

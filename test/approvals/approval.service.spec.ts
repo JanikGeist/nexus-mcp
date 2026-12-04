@@ -29,7 +29,7 @@ const APPROVAL = "11111111-2222-4333-8444-555555555555";
 const NOW = new Date("2026-10-05T10:00:00.000Z");
 
 const tool = {
-  name: "todos.delete",
+  name: "todos_delete",
   method: "DELETE",
   sensitive: true,
   preview: { path: "/api/todos/{id}", title: "title", details: ["dueDate"] },
@@ -39,7 +39,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   id: APPROVAL,
   userId: "sub-1",
   clientId: CLAUDE,
-  tool: "todos.delete",
+  tool: "todos_delete",
   argsHash: argsHash({ id: TODO }),
   args: { id: TODO },
   previewPath: `/api/todos/${TODO}`,
@@ -91,7 +91,7 @@ describe("ApprovalService", () => {
         data: {
           userId: "sub-1",
           clientId: CLAUDE,
-          tool: "todos.delete",
+          tool: "todos_delete",
           argsHash: argsHash({ id: TODO }),
           args: { id: TODO },
           previewPath: `/api/todos/${TODO}`,
@@ -109,7 +109,7 @@ describe("ApprovalService", () => {
         channels: ["browser", "ntfy"],
         message: {
           title: "An AI agent asks for your OK",
-          body: `claude.ai wants to run todos.delete on "Buy milk". Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
+          body: `claude.ai wants to run todos_delete on "Buy milk". Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
         },
         channelOverrides: {
           browser: { url: `/ai/approvals/${APPROVAL}` },
@@ -129,9 +129,9 @@ describe("ApprovalService", () => {
         row({ tool: BULK_WRITE_TOOL }) as never,
       );
       const recent = [
-        ...Array.from({ length: 8 }, () => "todos.complete"),
-        "todos.update",
-        "todos.update",
+        ...Array.from({ length: 8 }, () => "todos_complete"),
+        "todos_update",
+        "todos_update",
       ];
 
       await service.createBulk("sub-1", CLAUDE, recent);
@@ -152,7 +152,7 @@ describe("ApprovalService", () => {
       const [, data] = outbox.enqueueCommand.mock.calls[0]!;
       expect(data).toMatchObject({
         message: {
-          body: `claude.ai has changed 10 items within 2 minutes and asks to keep going (todos.complete x8, todos.update x2). Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
+          body: `claude.ai has changed 10 items within 2 minutes and asks to keep going (todos_complete x8, todos_update x2). Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}. Only approve on nexus.test.`,
         },
       });
     });
@@ -161,14 +161,14 @@ describe("ApprovalService", () => {
       prisma.approval.findFirst.mockResolvedValue(
         row({
           tool: BULK_WRITE_TOOL,
-          args: { recentTools: ["todos.complete"] },
+          args: { recentTools: ["todos_complete"] },
           previewPath: "",
         }) as never,
       );
       const view = await service.get("sub-1", APPROVAL);
       expect(view).toMatchObject({
         tool: BULK_WRITE_TOOL,
-        args: { recentTools: ["todos.complete"] },
+        args: { recentTools: ["todos_complete"] },
         preview: { url: "", urls: [""], details: [] },
       });
     });
@@ -227,7 +227,7 @@ describe("ApprovalService", () => {
 
     const batchTool = {
       ...tool,
-      name: "todos.delete_many",
+      name: "todos_delete_many",
       method: "POST",
       preview: { ...tool.preview, path: "/api/todos/{ids}", list: "ids" },
     } as unknown as ApiTool;
@@ -236,7 +236,7 @@ describe("ApprovalService", () => {
       const ids = [TODO, APPROVAL, "22222222-3333-4444-8555-666666666666"];
       prisma.approval.count.mockResolvedValue(0);
       prisma.approval.create.mockResolvedValue(
-        row({ tool: "todos.delete_many" }) as never,
+        row({ tool: "todos_delete_many" }) as never,
       );
 
       await service.create("sub-1", CLAUDE, batchTool, { ids }, ["A", "B"]);
@@ -246,7 +246,7 @@ describe("ApprovalService", () => {
       expect(data.previewPaths).toEqual(ids.map((id) => `/api/todos/${id}`));
       const [, command] = outbox.enqueueCommand.mock.calls[0]!;
       expect((command as { message: { body: string } }).message.body).toContain(
-        'wants to run todos.delete_many on 3 items: "A", "B" and 1 more.',
+        'wants to run todos_delete_many on 3 items: "A", "B" and 1 more.',
       );
     });
 
@@ -315,7 +315,7 @@ describe("ApprovalService", () => {
       });
       const text = JSON.stringify(outside);
       expect(text).not.toContain("Buy milk");
-      expect(text).not.toContain("todos.delete");
+      expect(text).not.toContain("todos_delete");
       expect(text).not.toContain("claude.ai");
       expect(outside).not.toHaveProperty("channelOverrides");
     });
@@ -331,7 +331,7 @@ describe("ApprovalService", () => {
       ],
       [
         "the bulk-write guard's approval",
-        () => service.createBulk("sub-1", CLAUDE, ["todos.complete"]),
+        () => service.createBulk("sub-1", CLAUDE, ["todos_complete"]),
       ],
     ])(
       "%s can't be approved or denied from the phone: no tokens stored, only Review",
@@ -385,7 +385,7 @@ describe("ApprovalService", () => {
       where: {
         userId: "sub-1",
         clientId: CLAUDE,
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: argsHash({ a: 2, b: 1 }),
         status: { in: ["PENDING", "APPROVED"] },
         expiresAt: { gt: NOW },
@@ -441,7 +441,7 @@ describe("ApprovalService", () => {
       where: {
         userId: "sub-1",
         clientId: CLAUDE,
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: argsHash({ id: TODO }),
         createdAt: { gt: new Date(NOW.getTime() - 2 * APPROVAL_TTL_MS) },
       },
@@ -540,7 +540,7 @@ describe("ApprovalService", () => {
   it("shows the preview fields of the tool and the filled read route", async () => {
     prisma.approval.findFirst.mockResolvedValue(row() as never);
     await expect(service.get("sub-1", APPROVAL)).resolves.toMatchObject({
-      tool: "todos.delete",
+      tool: "todos_delete",
       clientHost: "claude.ai",
       args: { id: TODO },
       preview: {

@@ -162,22 +162,22 @@ describe("API tools (e2e)", () => {
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
-        "nexus.whoami",
-        "todos.complete",
-        "todos.create",
-        "todos.delete",
-        "todos.get",
-        "todos.labels",
-        "todos.list",
-        "todos.update",
+        "nexus_whoami",
+        "todos_complete",
+        "todos_create",
+        "todos_delete",
+        "todos_get",
+        "todos_labels",
+        "todos_list",
+        "todos_update",
       ]);
-      const list = tools.find((t) => t.name === "todos.list")!;
+      const list = tools.find((t) => t.name === "todos_list")!;
       expect(list.annotations).toMatchObject({
         readOnlyHint: true,
         openWorldHint: false,
       });
       expect(list.description).not.toMatch(/permission/);
-      const create = tools.find((t) => t.name === "todos.create")!;
+      const create = tools.find((t) => t.name === "todos_create")!;
       expect(create.description).toBe(
         "Creates a todo. Requires the permission todos:write; the user is asked to grant it on first use.",
       );
@@ -188,7 +188,7 @@ describe("API tools (e2e)", () => {
         openWorldHint: false,
       });
       expect(
-        tools.find((t) => t.name === "todos.update")!.annotations,
+        tools.find((t) => t.name === "todos_update")!.annotations,
       ).toMatchObject({ destructiveHint: true, idempotentHint: true });
       expect(list.inputSchema).toMatchObject({
         type: "object",
@@ -203,12 +203,12 @@ describe("API tools (e2e)", () => {
     ["2026-07-28", { pin: "2026-07-28" }],
     ["2025-11-25", "legacy" as const],
   ])(
-    "calls todos.list over %s with an exchanged token through the public URL",
+    "calls todos_list over %s with an exchanged token through the public URL",
     async (_label, mode) => {
       const client = await connect(mode);
       try {
         const result = await client.callTool({
-          name: "todos.list",
+          name: "todos_list",
           arguments: { day: "2026-10-04", status: "OPEN" },
         });
         expect(result.isError).toBeFalsy();
@@ -225,12 +225,12 @@ describe("API tools (e2e)", () => {
   );
 
   it.each([
-    ["an extra property", "todos.list", { day: "2026-10-04", admin: true }],
-    ["an id of ..", "todos.get", { id: ".." }],
-    ["an id of .", "todos.get", { id: "." }],
-    ["an empty id", "todos.get", { id: "" }],
-    ["an id of ../x", "todos.get", { id: "../x" }],
-    ["a missing id", "todos.get", {}],
+    ["an extra property", "todos_list", { day: "2026-10-04", admin: true }],
+    ["an id of ..", "todos_get", { id: ".." }],
+    ["an id of .", "todos_get", { id: "." }],
+    ["an empty id", "todos_get", { id: "" }],
+    ["an id of ../x", "todos_get", { id: "../x" }],
+    ["a missing id", "todos_get", {}],
   ])(
     "answers %s with an isError result and no API call",
     async (_label, name, args) => {
@@ -247,7 +247,7 @@ describe("API tools (e2e)", () => {
 
   describe("step-up for write tools", () => {
     const create = {
-      name: "todos.create",
+      name: "todos_create",
       arguments: { title: "Call the landlord", dueDate: "2026-10-06" },
     };
 
@@ -291,7 +291,7 @@ describe("API tools (e2e)", () => {
         // Reading still works with the same token, with a read-only exchanged token
         // (cached from earlier tests, so possibly no new exchange).
         const read = await client.callTool({
-          name: "todos.list",
+          name: "todos_list",
           arguments: {},
         });
         expect(read.isError).toBeFalsy();
@@ -321,7 +321,7 @@ describe("API tools (e2e)", () => {
         expect(apiCalls).toEqual([]);
         expect(activity).toContainEqual(
           expect.objectContaining({
-            tool: "todos.create",
+            tool: "todos_create",
             outcome: "APPROVAL_NEEDED",
           }),
         );
@@ -333,7 +333,7 @@ describe("API tools (e2e)", () => {
         expect(apiCalls).toHaveLength(1);
         // Reads never go through the guard.
         bulkCalls.length = 0;
-        await client.callTool({ name: "todos.list", arguments: {} });
+        await client.callTool({ name: "todos_list", arguments: {} });
         expect(bulkCalls).toEqual([]);
       } finally {
         await client.close();
@@ -344,7 +344,7 @@ describe("API tools (e2e)", () => {
       const client = await connect();
       try {
         const result = await client.callTool({
-          name: "todos.list",
+          name: "todos_list",
           arguments: {},
         });
         expect(result.isError).toBeFalsy();
@@ -358,7 +358,7 @@ describe("API tools (e2e)", () => {
 
   describe("Connected AI page decisions", () => {
     const create = {
-      name: "todos.create",
+      name: "todos_create",
       arguments: { title: "Call the landlord" },
     };
 
@@ -383,7 +383,7 @@ describe("API tools (e2e)", () => {
       }
       expect(activity).toEqual([
         expect.objectContaining({
-          tool: "todos.create",
+          tool: "todos_create",
           outcome: "SWITCHED_OFF",
         }),
       ]);
@@ -411,11 +411,11 @@ describe("API tools (e2e)", () => {
       const client = await connect({ pin: "2026-07-28" }, "openid nexus:read");
       try {
         await client.callTool({
-          name: "todos.list",
+          name: "todos_list",
           arguments: { day: "2026-10-04" },
         });
-        await client.callTool({ name: "todos.get", arguments: { id: "../x" } });
-        await client.callTool({ name: "todos.list", arguments: { nope: 1 } });
+        await client.callTool({ name: "todos_get", arguments: { id: "../x" } });
+        await client.callTool({ name: "todos_list", arguments: { nope: 1 } });
         await expect(client.callTool(create)).rejects.toThrow();
       } finally {
         await client.close();
@@ -424,26 +424,26 @@ describe("API tools (e2e)", () => {
         {
           userId: "sub-alice",
           clientId: expect.any(String),
-          tool: "todos.list",
+          tool: "todos_list",
           outcome: "OK",
           status: 200,
         },
         {
           userId: "sub-alice",
           clientId: expect.any(String),
-          tool: "todos.get",
+          tool: "todos_get",
           outcome: "INVALID_INPUT",
         },
         {
           userId: "sub-alice",
           clientId: expect.any(String),
-          tool: "todos.list",
+          tool: "todos_list",
           outcome: "INVALID_INPUT",
         },
         {
           userId: "sub-alice",
           clientId: expect.any(String),
-          tool: "todos.create",
+          tool: "todos_create",
           outcome: "PERMISSION_MISSING",
         },
       ]);
@@ -452,7 +452,7 @@ describe("API tools (e2e)", () => {
   });
 
   describe("sensitive tools", () => {
-    const remove = { name: "todos.delete", arguments: { id: ID } };
+    const remove = { name: "todos_delete", arguments: { id: ID } };
     const writeScope = "openid nexus:read todos:write";
 
     it("asks for approval and answers the model while it waits", async () => {
@@ -493,7 +493,7 @@ describe("API tools (e2e)", () => {
       expect(bulkCalls).toEqual([]);
       expect(activity).toEqual([
         expect.objectContaining({
-          tool: "todos.delete",
+          tool: "todos_delete",
           outcome: "APPROVAL_NEEDED",
         }),
       ]);

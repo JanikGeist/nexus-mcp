@@ -57,4 +57,4 @@ export function writePermissions(scopes: readonly string[]): string[] {
 
 export const SERVER_INSTRUCTIONS =
   "Tools for the signed-in user's own data on Nexus of Constructs. Every tool acts as that user only. " +
-  `Dates are ${PLATFORM_TIME_ZONE}. Call nexus.whoami for today's date and ISO week before resolving relative dates such as "today", "Friday" or "next week".`;
+  `Dates are ${PLATFORM_TIME_ZONE}. Call nexus_whoami for today's date and ISO week before resolving relative dates such as "today", "Friday" or "next week".`;

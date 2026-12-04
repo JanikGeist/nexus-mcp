@@ -47,8 +47,8 @@ describe("writePermissions", () => {
 });
 
 describe("SERVER_INSTRUCTIONS", () => {
-  it("names the time zone and points to nexus.whoami for the date", () => {
+  it("names the time zone and points to nexus_whoami for the date", () => {
     expect(SERVER_INSTRUCTIONS).toContain("Dates are Europe/Berlin");
-    expect(SERVER_INSTRUCTIONS).toContain("nexus.whoami");
+    expect(SERVER_INSTRUCTIONS).toContain("nexus_whoami");
   });
 });

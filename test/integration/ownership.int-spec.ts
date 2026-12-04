@@ -276,7 +276,7 @@ describe("Connected AI page API (real MySQL)", () => {
       data: {
         userId: ALICE,
         clientId: CLIENT,
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: sha256(todo),
         args: { id: todo },
         previewPath: `/api/todos/${todo}`,
@@ -289,7 +289,7 @@ describe("Connected AI page API (real MySQL)", () => {
       data: {
         userId: ALICE,
         clientId: CLIENT,
-        tool: "todos.list",
+        tool: "todos_list",
         outcome: "ok",
         status: 200,
       },
