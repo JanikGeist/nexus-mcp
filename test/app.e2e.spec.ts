@@ -278,6 +278,96 @@ describe("nexus-mcp HTTP (e2e)", () => {
     },
   );
 
+  describe("nexus.whoami date context and permissions", () => {
+    const accepted = () => {
+      prisma.riskAcknowledgment.count.mockResolvedValue(1);
+      prisma.connection.findUnique.mockResolvedValue({
+        status: "ACTIVE",
+        activatedAt: new Date(),
+        scopeOverrides: [],
+      } as never);
+    };
+    const whoami = async (token: string, mode: "legacy" | { pin: string }) => {
+      const client = await connect(token, mode);
+      try {
+        const result = await client.callTool({
+          name: "nexus.whoami",
+          arguments: {},
+        });
+        const [block] = result.content as Array<{ text: string }>;
+        return {
+          instructions: client.getInstructions(),
+          body: JSON.parse(
+            block!.text.slice(
+              block!.text.indexOf("{"),
+              block!.text.lastIndexOf("}") + 1,
+            ),
+          ) as Record<string, unknown>,
+        };
+      } finally {
+        await client.close();
+      }
+    };
+
+    afterEach(() => {
+      jest.useRealTimers();
+      prisma.scopeOverride.count.mockReset();
+    });
+
+    it.each([
+      ["2026-07-28 (modern)", { pin: "2026-07-28" }],
+      ["2025-11-25 (legacy)", "legacy" as const],
+    ])(
+      "on 2026-12-31 at 23:30 UTC (%s) says 2027-01-01 in Berlin, week 2026-W53, the switched-on write permissions, and tells clients to ask it for the date",
+      async (_label, mode) => {
+        accepted();
+        // Signed with the real clock, then only Date is faked (timers and I/O keep running).
+        const token = await realm.sign(
+          { scope: "openid nexus:read todos:write meals:write" },
+          { expiresIn: "60d" },
+        );
+        // The user switched meals:write off.
+        prisma.scopeOverride.count.mockImplementation((async (args: {
+          where: { scope: string };
+        }) => (args.where.scope === "meals:write" ? 1 : 0)) as never);
+        jest.useFakeTimers({
+          now: new Date("2026-12-31T23:30:00Z"),
+          doNotFake: [
+            "hrtime",
+            "nextTick",
+            "performance",
+            "queueMicrotask",
+            "requestAnimationFrame",
+            "cancelAnimationFrame",
+            "requestIdleCallback",
+            "cancelIdleCallback",
+            "setImmediate",
+            "clearImmediate",
+            "setInterval",
+            "clearInterval",
+            "setTimeout",
+            "clearTimeout",
+          ],
+        });
+
+        const { body, instructions } = await whoami(token, mode);
+
+        expect(body).toMatchObject({
+          username: "alice",
+          today: "2027-01-01",
+          weekday: "Friday",
+          isoYear: 2026,
+          isoWeek: 53,
+          isoWeekLabel: "2026-W53",
+          timeZone: "Europe/Berlin",
+          writePermissions: ["todos:write"],
+        });
+        expect(instructions).toContain("Dates are Europe/Berlin");
+        expect(instructions).toContain("nexus.whoami");
+      },
+    );
+  });
+
   it.each([
     [
       "the notice isn't accepted",

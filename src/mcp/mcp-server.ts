@@ -56,7 +56,6 @@ export function buildMcpServer(
   apiTools: ApiTool[] = [],
   runner?: ApiToolRunner,
   hooks?: ToolHooks,
-  now: () => Date = () => new Date(),
 ): McpServer {
   // Every tool, whoami included, runs only when the page allows it, and every
   // call (refused ones too) leaves an activity row.
@@ -79,7 +78,7 @@ export function buildMcpServer(
     {
       title: "Who am I",
       description:
-        "Shows which Nexus account this connection acts for, today's date, weekday and ISO week in Europe/Berlin, and the write permissions this connection has. Call it before resolving relative dates.",
+        "Shows which Nexus account this connection acts for, today's date, weekday and ISO week in Europe/Berlin, and the write permissions this connection has switched on. Call it before resolving relative dates.",
       annotations: {
         readOnlyHint: true,
         idempotentHint: true,
@@ -91,10 +90,16 @@ export function buildMcpServer(
       if (refused) return refused;
       hooks?.record("nexus.whoami", "OK");
       const { userId, username } = identityOf(ctx.http?.authInfo);
+      // What the AI can actually do: the token's write scopes minus the ones
+      // the user switched off on the Connected AI page.
+      const granted = writePermissions(ctx.http?.authInfo?.scopes ?? []);
+      const switchedOff = await Promise.all(
+        granted.map((scope) => hooks?.switchedOff(scope) ?? false),
+      );
       return framed("nexus.whoami", {
         username: username ?? userId,
-        ...dateContext(now()),
-        writePermissions: writePermissions(ctx.http?.authInfo?.scopes ?? []),
+        ...dateContext(new Date()),
+        writePermissions: granted.filter((_scope, i) => !switchedOff[i]),
       });
     },
   );
