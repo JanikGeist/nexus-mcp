@@ -210,6 +210,8 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
           : {}),
       },
       `wants to run ${tool.name}${describeItems(itemTitles, paths.length)}${consequence ? ` (${consequence})` : ""}`,
+      // A batch is only approved on the page, where every item is shown.
+      paths.length > 1,
     );
   }
 
@@ -233,6 +235,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         previewPath: "",
       },
       `has changed ${recentTools.length} items within ${BULK_WRITE_WINDOW_MS / 60_000} minutes and asks to keep going (${summarize(recentTools)})`,
+      true,
     );
   }
 
@@ -303,6 +306,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       previewPaths?: string[];
     },
     what: string,
+    batch: boolean,
   ): Promise<Approval> {
     const now = this.now();
     const waiting = await this.prisma.approval.count({
@@ -311,8 +315,9 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     if (waiting >= MAX_PENDING) throw new TooManyPendingError();
 
     // Only the hashes are stored; the tokens go out once, in the ntfy push.
-    const approve = newActionToken();
-    const deny = newActionToken();
+    // A batch gets none: it can't be approved from a notification.
+    const approve = batch ? undefined : newActionToken();
+    const deny = batch ? undefined : newActionToken();
     const approval = await this.prisma.$transaction(async (tx) => {
       const created = await tx.approval.create({
         data: {
@@ -326,14 +331,14 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
           status: "PENDING",
           createdAt: now,
           expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
-          approveTokenHash: approve.hash,
-          denyTokenHash: deny.hash,
+          approveTokenHash: approve?.hash ?? null,
+          denyTokenHash: deny?.hash ?? null,
         },
       });
       await this.notify(
         created,
         what,
-        { approve: approve.token, deny: deny.token },
+        approve && deny ? { approve: approve.token, deny: deny.token } : null,
         tx,
       );
       return created;
@@ -566,43 +571,68 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.approval.deleteMany({ where: { userId } });
   }
 
+  /**
+   * Two commands in the transaction. The user's own browser and phone get the
+   * item titles (a single item can be approved or denied from the phone; a
+   * batch only opens the page, where every item is shown). E-mail and Discord
+   * get a generic text and the link, no titles and no arguments: they leave
+   * the user's own devices.
+   */
   private async notify(
     approval: Approval,
     what: string,
-    tokens: { approve: string; deny: string },
+    tokens: { approve: string; deny: string } | null,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const url = this.pageUrl(approval.id);
+    const host = new URL(url).host;
+    const common = {
+      recipientType: "user",
+      recipientUserId: approval.userId,
+      contextKey: "mcp-approval",
+      data: { approvalId: approval.id, url },
+    };
     await this.outbox.enqueueCommand(
       SEND_NOTIFICATION_COMMAND,
       {
-        recipientType: "user",
-        recipientUserId: approval.userId,
-        channels: ["browser", "ntfy", "email", "discord"],
+        ...common,
+        channels: ["browser", "ntfy"],
         message: {
           title: "An AI agent asks for your OK",
-          body: `${hostOf(approval.clientId)} ${what}. Approve or deny it within 5 minutes at ${url}`,
+          body: `${hostOf(approval.clientId)} ${what}. Approve or deny it within 5 minutes at ${url}. Only approve on ${host}.`,
         },
-        contextKey: "mcp-approval",
-        data: { approvalId: approval.id, url },
         channelOverrides: {
           browser: { url: new URL(url).pathname },
-          // Approve / Deny right from the phone; nexus-notifications publishes
-          // these to ntfy but never stores them.
           ntfy: {
             click: url,
             tags: ["robot"],
-            actions: [
-              this.phoneAction(
-                "Approve",
-                approval.id,
-                "approve",
-                tokens.approve,
-              ),
-              this.phoneAction("Deny", approval.id, "deny", tokens.deny),
-              { action: "view", label: "Show details", url },
-            ],
+            actions: tokens
+              ? [
+                  // Approve / Deny right from the phone; nexus-notifications
+                  // publishes these to ntfy but never stores them.
+                  this.phoneAction(
+                    "Approve",
+                    approval.id,
+                    "approve",
+                    tokens.approve,
+                  ),
+                  this.phoneAction("Deny", approval.id, "deny", tokens.deny),
+                  { action: "view", label: "Show details", url },
+                ]
+              : [{ action: "view", label: "Review", url }],
           },
+        },
+      },
+      { tx },
+    );
+    await this.outbox.enqueueCommand(
+      SEND_NOTIFICATION_COMMAND,
+      {
+        ...common,
+        channels: ["email", "discord"],
+        message: {
+          title: "An AI action is waiting for your approval",
+          body: `An AI action is waiting for your approval. Review it within 5 minutes at ${url}. Only approve on ${host}.`,
         },
       },
       { tx },
