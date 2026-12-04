@@ -1,0 +1,67 @@
+{
+  "id": "cafe0001-0000-4000-8000-000000000001",
+  "name": "Sample trip",
+  "createdBy": "00000000-0000-4000-8000-000000000000",
+  "maxProposalsPerUser": null,
+  "anonymousVoting": false,
+  "originCountry": {
+    "code": "DE",
+    "name": "Germany"
+  },
+  "status": "PLANNING",
+  "lockedProposalId": null,
+  "chatRoomId": null,
+  "createdAt": "2026-12-04T19:03:27.000Z",
+  "updatedAt": "2026-12-04T19:03:27.000Z",
+  "effectiveOriginCountry": {
+    "code": "DE",
+    "name": "Germany"
+  },
+  "originOverridden": false,
+  "myAccess": {
+    "owner": true,
+    "write": true
+  },
+  "runoff": null,
+  "proposals": [
+    {
+      "id": "cafe0002-0000-4000-8000-000000000001",
+      "tripId": "cafe0001-0000-4000-8000-000000000001",
+      "createdBy": "00000000-0000-4000-8000-000000000000",
+      "label": "Sample place",
+      "lat": 48.137,
+      "lng": 11.575,
+      "isFinalist": false,
+      "createdAt": "2026-12-04T19:03:27.000Z",
+      "upvotes": 1,
+      "downvotes": 0,
+      "myVote": "UP",
+      "commentCount": 1,
+      "destination": {
+        "country": {
+          "code": "DE",
+          "name": "Germany"
+        },
+        "airport": {
+          "iata": "MUC",
+          "name": "Munich International Airport",
+          "country": "DE",
+          "distanceKm": 28.8
+        },
+        "distanceKm": 28.8,
+        "measuredFrom": {
+          "iata": "MUC",
+          "name": "Munich International Airport"
+        },
+        "searchUrl": "https://www.skyscanner.de/transport/flights/de/de/"
+      },
+      "voters": [
+        {
+          "userId": "00000000-0000-4000-8000-000000000000",
+          "username": "sample-user",
+          "value": "UP"
+        }
+      ]
+    }
+  ]
+}

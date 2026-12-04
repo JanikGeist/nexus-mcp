@@ -15,6 +15,7 @@ from [nexus-packages](https://github.com/JanikGeist/nexus-packages).
 - **Auth:** an OAuth 2.1 resource server. Every request needs `Authorization: Bearer <access token>` from realm `nexus`, with `aud` = `MCP_CANONICAL_URI` and scope `nexus:read`. No token → `401` with `WWW-Authenticate: Bearer resource_metadata="…", scope="nexus:read"`, so the client discovers Keycloak via the Protected Resource Metadata (`/.well-known/oauth-protected-resource/mcp`).
 - **Hardening:** browser `Origin`s outside `MCP_ALLOWED_ORIGINS` get `403`; tokens of the platform's own clients are refused; rate limit per (user, AI client); `X-Auth-Request-*` headers are never read.
 - **Tools:** `nexus_whoami` (today's date in Europe/Berlin, ISO week and the write permissions that are switched on), plus every route a service opts in with `@McpTool` (`MCP_SPEC_SOURCES`), named `<source>_<name>`. Path, query and JSON-body fields become the tool input (body arrays may hold flat objects, e.g. recipe lines). A `DELETE` route that isn't marked sensitive is never offered.
+- **Results:** the service's JSON, framed as untrusted data in the text block (`<nexus-data-…>`, markup escaped, a long list shortened by whole items). A tool whose route declares a JSON object response (`@ApiOkResponse` / `@ApiCreatedResponse` in the service) also advertises it as the tool's `outputSchema` (`$ref`s inlined, only the usual keywords kept, `additionalProperties` open), and returns the same data as `structuredContent` with `_meta: { "nexus/trust": "data" }`, but only when it validates against that schema; otherwise (or for a 2xx without a body) the framed text comes back with `isError: true` and a server-written note before it ("the data did not match its documented shape; the request itself may have succeeded"), and a warning in the log. The activity log still records the call as `OK` with the service's status, so a write that went through is not counted as a failure. Routes with no body (204) and top-level arrays have no output schema and return text only.
 - **Permissions (step-up):** reads need `nexus:read`; writes need their source's scope, e.g. `todos:write`. A write tool called without it is answered with `403` + `WWW-Authenticate: Bearer error="insufficient_scope", scope="todos:write nexus:read"`, so the client asks the user on Keycloak's consent screen and retries. Before every token exchange nexus-mcp checks the scope again: Keycloak's exchange could upscope, so this check is what keeps a read-only connection from writing.
 - **Approvals:** a tool marked `sensitive` never runs on the AI's word alone. nexus-mcp stores an approval bound to the user, the AI client, the tool and the exact arguments, notifies the user, and runs the call once after the user approves it in the browser (`/ai/approvals/<id>` in the frontend, or the buttons of the phone push).
 - **Connected AI page:** `/api/mcp/*` (browser session only, never a bearer token) backs the frontend's `/ai` page: the risk notice, confirming or blocking an AI client, approvals and recent activity.
@@ -55,6 +56,23 @@ npm run lint:check && npm run typecheck && npm run format:check && npm test
 The same checks run in CI on every pull request. `test/app.e2e.spec.ts` drives
 the endpoint with the official MCP client SDK in both protocol revisions; these
 tests need no database or broker.
+
+`test/fixtures/openapi/{todos,meals,vacations}.json` are the services' real
+OpenAPI documents, trimmed to their tool routes, and `test/tools/output-conformance.spec.ts`
+checks that every tool's derived output schema validates a real, anonymised
+response of that tool (`test/fixtures/results/<tool>.json`, see the README
+there; tools whose sample is not captured yet are listed in `PENDING.txt`).
+After a service changes a route or its response, regenerate the documents
+without Docker (needs each service checked out with `npm ci`):
+
+```bash
+npm run fixtures:openapi                       # ../nexus-todos, ../nexus-meals, ../nexus-vacations
+npm run fixtures:openapi -- --only meals --meals ~/src/nexus-meals
+```
+
+It runs the service's app with a mocked database through jest and the Nest
+Swagger plugin (as `nest build` does), keeps the operations that carry `x-mcp`
+and writes the files; then re-capture the samples of changed tools.
 
 ```bash
 npm run test:integration

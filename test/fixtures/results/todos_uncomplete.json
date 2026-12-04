@@ -1,0 +1,23 @@
+{
+  "id": "ea448507-cc54-4005-b0a7-6057cf9da9b9",
+  "ownerUserId": "00000000-0000-4000-8000-000000000000",
+  "title": "Sample recurring todo",
+  "description": "Sample",
+  "dueDate": "2026-12-07T00:00:00.000Z",
+  "priority": 2,
+  "status": "OPEN",
+  "completedAt": null,
+  "recurringTodoId": "aab50bcb-a9e1-4a5f-ab35-971712a002ae",
+  "createdAt": "2026-12-04T18:54:16.062Z",
+  "updatedAt": "2026-12-04T18:54:57.353Z",
+  "labels": [
+    {
+      "id": "b0f4dfb1-03b5-41f8-95e5-b87978b9cde9",
+      "ownerUserId": "00000000-0000-4000-8000-000000000000",
+      "name": "Sample label renamed",
+      "color": "#22c55e",
+      "createdAt": "2026-12-04T18:53:50.319Z",
+      "updatedAt": "2026-12-04T18:53:50.476Z"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "cafe0001-0000-4000-8000-000000000001",
+      "name": "Sample trip",
+      "createdBy": "00000000-0000-4000-8000-000000000000",
+      "maxProposalsPerUser": null,
+      "anonymousVoting": false,
+      "originCountry": "DE",
+      "status": "PLANNING",
+      "lockedProposalId": null,
+      "chatRoomId": null,
+      "createdAt": "2026-12-04T19:03:27.000Z",
+      "updatedAt": "2026-12-04T19:03:27.000Z",
+      "lockedProposal": null
+    }
+  ],
+  "nextCursor": null
+}

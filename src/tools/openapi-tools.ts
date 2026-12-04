@@ -26,6 +26,11 @@ interface OpenApiRequestBody {
   content?: Record<string, { schema?: Record<string, unknown> } | undefined>;
 }
 
+/** A response as the OpenAPI document describes it. */
+interface OpenApiResponse {
+  content?: Record<string, { schema?: Record<string, unknown> } | undefined>;
+}
+
 /** JSON Schema of a tool's input. */
 export interface ToolInputSchema {
   type: "object";
@@ -49,6 +54,14 @@ export interface ApiOperation {
   name: string;
   description: string;
   inputSchema: ToolInputSchema;
+  /**
+   * JSON Schema of the result (the service's 200/201 JSON response, `$ref`s
+   * inlined), when the route declares an object response that fits the limits
+   * of `buildOutputSchema`; the tool then returns `structuredContent`. Absent
+   * for routes with no body, a top-level array or primitive, or a schema that
+   * is recursive or too large.
+   */
+  outputSchema?: OutputSchema;
   method: HttpMethod;
   /** Public path template including the source's base path, e.g. `/api/todos/{id}`. */
   pathTemplate: string;
@@ -185,6 +198,7 @@ export function buildApiOperations(
         "x-mcp"?: McpExtension;
         parameters?: OpenApiParameter[];
         requestBody?: OpenApiRequestBody;
+        responses?: Record<string, OpenApiResponse | undefined>;
       };
       const extension = operation?.["x-mcp"];
       if (!extension) continue;
@@ -257,12 +271,14 @@ export function buildApiOperations(
         skip("invalid x-mcp preview");
         continue;
       }
+      const outputSchema = buildOutputSchema(operation.responses, document);
       const httpMethod = method.toUpperCase() as HttpMethod;
       const defaults = DEFAULT_HINTS[httpMethod];
       tools.push({
         name,
         description: extension.description.trim(),
         inputSchema: input.schema,
+        ...(outputSchema ? { outputSchema } : {}),
         method: httpMethod,
         pathTemplate: `${source.basePath}${path === "/" ? "" : path}`,
         pathParams: input.pathParams,
@@ -593,4 +609,196 @@ function scalarHints(schema: Record<string, unknown>): {
   const examples = listed.filter(fits).slice(0, MAX_EXAMPLES);
   if (examples.length > 0) out.examples = examples;
   return out;
+}
+
+/** JSON Schema of a tool's result: always an object. */
+export type OutputSchema = { type: "object" } & Record<string, unknown>;
+
+/** Longest serialized output schema; a larger one costs every conversation more than it helps. */
+export const MAX_OUTPUT_SCHEMA_CHARS = 24_000;
+/** `$ref`s followed on one path, and schema nodes in total. */
+const MAX_REF_DEPTH = 8;
+const MAX_SCHEMA_NODES = 600;
+const MAX_DESCRIPTION = 240;
+/** Formats Ajv (with ajv-formats) knows; any other `format` is dropped, never rejected. */
+const OUTPUT_FORMATS = new Set([
+  "date-time",
+  "date",
+  "time",
+  "uuid",
+  "email",
+  "uri",
+]);
+const OUTPUT_TYPES = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "object",
+  "array",
+]);
+/** Scalar keywords copied as they are (the input keywords plus array bounds). */
+const OUTPUT_KEYWORDS = [
+  "enum",
+  "minimum",
+  "maximum",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+] as const;
+
+/**
+ * The tool's result schema from the operation's 200 (else 201) JSON response:
+ * `$ref`s into `components.schemas` inlined, only the whitelisted keywords kept
+ * (never `additionalProperties: false`: a field a service adds later must not
+ * make results invalid), OpenAPI 3.0 `nullable` turned into JSON Schema.
+ * `undefined` when there is no JSON body, the root is not an object (MCP
+ * requires an object; a top-level array is not wrapped, since the tool would
+ * then return something other than what the service sent), a reference is
+ * missing or recursive, or the result exceeds the size limits.
+ */
+export function buildOutputSchema(
+  responses: Record<string, OpenApiResponse | undefined> | undefined,
+  document: unknown,
+): OutputSchema | undefined {
+  const response = responses?.["200"] ?? responses?.["201"];
+  const content = response?.content;
+  const schema = content?.["application/json"]?.schema;
+  if (!schema) return undefined;
+  const budget = { nodes: 0 };
+  const converted = convertOutput(schema, document, [], budget);
+  if (!converted || !isObjectSchema(converted)) return undefined;
+  if (JSON.stringify(converted).length > MAX_OUTPUT_SCHEMA_CHARS)
+    return undefined;
+  return converted;
+}
+
+function isObjectSchema(
+  schema: Record<string, unknown>,
+): schema is OutputSchema {
+  return schema["type"] === "object" && !schema["nullable"];
+}
+
+function convertOutput(
+  schema: Record<string, unknown> | undefined,
+  document: unknown,
+  refs: readonly string[],
+  budget: { nodes: number },
+): Record<string, unknown> | undefined {
+  if (!schema || typeof schema !== "object") return undefined;
+  if (++budget.nodes > MAX_SCHEMA_NODES) return undefined;
+
+  if (typeof schema["$ref"] === "string") {
+    const name = COMPONENT_REF.exec(schema["$ref"])?.[1];
+    if (!name || refs.includes(name) || refs.length >= MAX_REF_DEPTH)
+      return undefined;
+    const components = (
+      document as {
+        components?: { schemas?: Record<string, Record<string, unknown>> };
+      }
+    )?.components?.schemas;
+    return convertOutput(components?.[name], document, [...refs, name], budget);
+  }
+
+  const out: Record<string, unknown> = {};
+  const type = schema["type"];
+  if (type !== undefined) {
+    if (typeof type !== "string" || !OUTPUT_TYPES.has(type)) return undefined;
+    out["type"] = type;
+  }
+  if (
+    typeof schema["format"] === "string" &&
+    OUTPUT_FORMATS.has(schema["format"])
+  )
+    out["format"] = schema["format"];
+  for (const keyword of OUTPUT_KEYWORDS) {
+    if (schema[keyword] !== undefined) out[keyword] = schema[keyword];
+  }
+  if (typeof schema["description"] === "string")
+    out["description"] = schema["description"].slice(0, MAX_DESCRIPTION);
+
+  const properties = schema["properties"];
+  if (properties !== undefined) {
+    if (!properties || typeof properties !== "object") return undefined;
+    const converted: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(properties)) {
+      const property = convertOutput(
+        value as Record<string, unknown>,
+        document,
+        refs,
+        budget,
+      );
+      if (!property) return undefined;
+      converted[name] = property;
+    }
+    out["properties"] = converted;
+    if (Array.isArray(schema["required"])) {
+      out["required"] = schema["required"].filter(
+        (name): name is string => typeof name === "string" && name in converted,
+      );
+    }
+  }
+  const additional = schema["additionalProperties"];
+  if (additional !== undefined) {
+    if (additional === true) out["additionalProperties"] = true;
+    else if (additional !== false) {
+      const value = convertOutput(
+        additional as Record<string, unknown>,
+        document,
+        refs,
+        budget,
+      );
+      if (!value) return undefined;
+      out["additionalProperties"] = value;
+    }
+    // `false` is dropped on purpose (see above).
+  }
+  if (schema["items"] !== undefined) {
+    const items = convertOutput(
+      schema["items"] as Record<string, unknown>,
+      document,
+      refs,
+      budget,
+    );
+    if (!items) return undefined;
+    out["items"] = items;
+  }
+  for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
+    const list = schema[keyword];
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length === 0) return undefined;
+    const converted = list.map((member) =>
+      convertOutput(member as Record<string, unknown>, document, refs, budget),
+    );
+    if (converted.some((member) => member === undefined)) return undefined;
+    out[keyword] = converted;
+  }
+
+  if (schema["nullable"] === true) return nullable(out);
+  return out;
+}
+
+/**
+ * OpenAPI 3.0 `nullable` as JSON Schema. A plain typed schema just gains
+ * "null"; one that is built from `allOf`/`anyOf`/`oneOf` (the Swagger plugin
+ * writes a nullable reference that way) becomes "this or null", because `null`
+ * could never satisfy the members.
+ */
+function nullable(schema: Record<string, unknown>): Record<string, unknown> {
+  const composed = ["allOf", "anyOf", "oneOf"].some((k) => k in schema);
+  const type = schema["type"];
+  if (composed || type === undefined) {
+    const { description, ...rest } = schema;
+    return {
+      ...(description !== undefined ? { description } : {}),
+      anyOf: [rest, { type: "null" }],
+    };
+  }
+  const copy: Record<string, unknown> = { ...schema, type: [type, "null"] };
+  if (Array.isArray(copy["enum"]) && !copy["enum"].includes(null))
+    copy["enum"] = [...copy["enum"], null];
+  return copy;
 }

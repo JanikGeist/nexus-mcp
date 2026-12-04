@@ -1,0 +1,37 @@
+{
+  "targetKcal": 700,
+  "dayRemainingKcal": 2100,
+  "reservedKcal": 1400,
+  "items": [
+    {
+      "recipeId": "eca36911-b259-4e71-9898-1954830f0a9e",
+      "title": "Sample suggestion 1",
+      "kcalPerPortion": 350,
+      "portions": 2,
+      "kcal": 700,
+      "deviation": 0,
+      "inBand": true,
+      "plannedThisWeek": 0
+    },
+    {
+      "recipeId": "62137b48-20c2-4fcb-87d8-ddf09ce71704",
+      "title": "Sample suggestion 2",
+      "kcalPerPortion": 240,
+      "portions": 3,
+      "kcal": 720,
+      "deviation": 20,
+      "inBand": true,
+      "plannedThisWeek": 0
+    },
+    {
+      "recipeId": "f15ec113-7fa5-4416-b8b6-13cd3c6cce74",
+      "title": "Sample suggestion 3",
+      "kcalPerPortion": 330,
+      "portions": 2,
+      "kcal": 660,
+      "deviation": 40,
+      "inBand": true,
+      "plannedThisWeek": 0
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "id": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+  "title": "Sample recipe",
+  "descriptionMd": "A **sample** recipe.\n\n- simple",
+  "basePortions": 4,
+  "kcalPerPortion": 450,
+  "timeMinutes": 35,
+  "imageFileId": null,
+  "imageUrl": null,
+  "thumbnailUrl": null,
+  "ingredients": [
+    {
+      "ingredientId": "ffeb9a67-1d06-4c96-98d7-056616ff84b2",
+      "name": "Sample ingredient",
+      "scope": "PRIVATE",
+      "amount": "250",
+      "unit": "G",
+      "note": "sample note"
+    },
+    {
+      "ingredientId": "8ac087b3-dab6-482b-a295-aa22acd930c8",
+      "name": "Sample spice",
+      "scope": "PRIVATE",
+      "amount": "1",
+      "unit": "TSP",
+      "note": null
+    }
+  ],
+  "steps": [
+    "Sample step one",
+    "Sample step two"
+  ],
+  "createdAt": "2026-12-04T18:58:31.218Z",
+  "updatedAt": "2026-12-04T18:58:35.732Z"
+}

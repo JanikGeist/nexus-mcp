@@ -1,0 +1,8 @@
+# sensitive: executes only after a human approval in the browser; capture by hand
+# Tools whose golden sample (test/fixtures/results/<tool>.json) is not captured yet.
+# See README.md here. Delete a line when its sample is added; delete this file when empty.
+meals_plan_clear
+meals_recipe_replace_content
+meals_shopping_remove_ticked
+todos_clear_description
+todos_recurring_pause

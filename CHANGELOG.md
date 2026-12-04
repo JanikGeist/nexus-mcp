@@ -6,12 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-04
+
 ### Fixed
 
 - Tools with a date path parameter (`meals_plan_day`, `meals_plan_clear` and its preview) were refused by the mcp-gate as "not an opted-in operation": it only knew uuid parameters. It now also accepts a `format: date` parameter, strictly `YYYY-MM-DD` and a real calendar day, and the tool runner rejects an invalid date before calling the API; every other format is still refused
 
 ### Added
 
+- `npm run fixtures:openapi` regenerates the services' OpenAPI test fixtures from their repos, and a conformance test checks every tool's output schema against a captured real response of the service (a tool with a schema but no sample, or a sample without a tool, fails it).
+- Output schemas: every tool whose service route declares a JSON object response (`@ApiOkResponse` / `@ApiCreatedResponse`) advertises it as the tool's `outputSchema` (`$ref`s inlined, `nullable` turned into JSON Schema, only the usual keywords, objects stay open for new fields; a recursive, non-object or over-24,000-character schema is skipped), and returns the result as `structuredContent` next to the framed text, with `_meta: { "nexus/trust": "data" }` marking it as untrusted data. `structuredContent` is sent only when the result validates against the schema (a shortened list still does); otherwise (or when a 2xx answer has no body) the framed text is returned with `isError: true`, preceded by a note that the request itself may have succeeded and should be checked with the matching read tool before a write is repeated, and a warning is logged; the activity log keeps the call as `OK`. Tools with no response body (204) or a top-level array (`meals_ingredients`, `meals_units`) have no output schema
 - Bulk-write guard: after an AI client made 10 successful changes within 2 minutes, the next change needs the user's approval, shown on the Connected AI page and sent as a notification with the tools used; once approved, the client can carry on for the next 2 minutes
 
 ### Changed
@@ -115,7 +119,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...v1.3.1

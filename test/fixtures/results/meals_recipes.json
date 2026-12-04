@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+      "title": "Sample recipe",
+      "kcalPerPortion": 450,
+      "basePortions": 4,
+      "timeMinutes": 35,
+      "updatedAt": "2026-12-04T18:58:35.732Z",
+      "excerpt": "A sample recipe. simple",
+      "thumbnailUrl": null
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "pageSize": 24
+}

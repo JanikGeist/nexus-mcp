@@ -12,6 +12,7 @@ import type { ApiTool } from "./openapi-tools";
 import { READ_SCOPE } from "../config/mcp-config";
 import type { ActivityOutcome } from "../connections/activity.service";
 import { requestFingerprint } from "../approvals/request-fingerprint";
+import { TRUST_META, outputProblem } from "./output-schema";
 import { isCalendarDate } from "./path-formats";
 
 /** How long a read may wait for the Nexus service. */
@@ -24,6 +25,10 @@ export const WRITE_TIMEOUT_MS = 30_000;
 
 const WRITE_TIMEOUT_TEXT =
   "The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.";
+
+/** Before the data of a 2xx answer that does not have the documented shape. */
+export const MISMATCH_NOTE =
+  "The Nexus service answered, but the data did not match its documented shape; the request itself may have succeeded. Check with the matching read tool before repeating a write.";
 
 /** fetch's own abort: AbortSignal.timeout rejects with TimeoutError. */
 function isTimeout(err: unknown): boolean {
@@ -165,11 +170,58 @@ export class ApiToolRunner {
         status,
       );
     }
-    const result = success(tool.name, data, tool.method !== "GET");
+    const shown = success(tool.name, data, tool.method !== "GET");
+    const refused = shown.result.isError === true;
+    const { result } = await this.structured(tool, shown.result, shown.value);
     // A refused (oversized) result is an error for the model, and in the log.
-    return result.isError
+    // A result that only does not match the schema stays OK there: the
+    // service answered 2xx, so a write counts as done (bulk-write guard).
+    return refused
       ? { result, outcome: "API_ERROR", status }
       : { result, outcome: "OK", status };
+  }
+
+  /**
+   * Adds `structuredContent` (the very data the text block shows, shortened
+   * the same way) to a result, only for a tool with an output schema and only
+   * when the data conforms to it. A result that doesn't conform (the service
+   * changed without nexus-mcp reloading its spec, or the schema is wrong, or a
+   * 2xx came with no body) is never sent as `structuredContent` (it would
+   * break the schema the client was promised): the framed text goes out with
+   * `isError: true` and a server-written note in a block of its own before
+   * the frame, and it is logged. The note stays outside the untrusted-data
+   * frame so it is not mistaken for service data, and the frame is untouched.
+   * `_meta` marks conforming data as untrusted.
+   */
+  private async structured(
+    tool: ApiTool,
+    result: CallToolResult,
+    value: unknown,
+  ): Promise<{ result: CallToolResult; mismatch: boolean }> {
+    if (!tool.outputSchema || result.isError || value === undefined)
+      return { result, mismatch: false };
+    const problem = await outputProblem(tool, value);
+    if (problem !== undefined) {
+      this.logger.warn(
+        `${tool.name}: the result does not match the output schema, sent as text with isError: ${problem}`,
+      );
+      return {
+        result: {
+          ...result,
+          isError: true,
+          content: [{ type: "text", text: MISMATCH_NOTE }, ...result.content],
+        },
+        mismatch: true,
+      };
+    }
+    return {
+      result: {
+        ...result,
+        structuredContent: value as Record<string, unknown>,
+        _meta: { ...TRUST_META },
+      },
+      mismatch: false,
+    };
   }
 
   /**
@@ -294,27 +346,33 @@ export function buildBody(
  * The service's data, framed as untrusted (TKT-130): a tag name with a random
  * suffix per response, which no stored text can know in advance, and JSON
  * whose `<`, `>` and `&` are written as `\u003c`, `\u003e`, `\u0026` (still
- * the same JSON), so no field can close the block or open a new one. No
- * `structuredContent` until the tools have output schemas (TKT-180).
+ * the same JSON), so no field can close the block or open a new one.
+ * `value` is what the block shows (a long list shortened), for the tool's
+ * `structuredContent` when it has an output schema (TKT-180).
  */
 function success(
   toolName: string,
   data: unknown,
   wrote = false,
-): CallToolResult {
+): { result: CallToolResult; value?: unknown } {
   const fitted = fit(data);
   if (fitted.tooLarge) {
-    return failure(
-      `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
-        `so nothing is shown: a shortened text could be written back by mistake. ` +
-        `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.` +
-        (wrote
-          ? " The request itself WAS carried out; only its response is too large. Do not repeat it."
-          : ""),
-    );
+    return {
+      result: failure(
+        `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
+          `so nothing is shown: a shortened text could be written back by mistake. ` +
+          `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.` +
+          (wrote
+            ? " The request itself WAS carried out; only its response is too large. Do not repeat it."
+            : ""),
+      ),
+    };
   }
   const { value, shown, total } = fitted;
-  return framed(toolName, value, shown, total, fitted.paged);
+  return {
+    result: framed(toolName, value, shown, total, fitted.paged),
+    value,
+  };
 }
 
 /** The data inside its untrusted-data frame (markup escaped, random tag). */

@@ -12,7 +12,7 @@ import { PrismaService } from "../src/prisma/prisma.service";
 import { SIGNING_KEYS } from "../src/auth/token-verifier";
 import { TokenExchanger } from "../src/auth/token-exchange";
 import { ToolRegistry } from "../src/tools/tool-registry";
-import { ApiToolRunner } from "../src/tools/api-tool-runner";
+import { ApiToolRunner, MISMATCH_NOTE } from "../src/tools/api-tool-runner";
 import { AccessService, type Denial } from "../src/connections/access.service";
 import { ActivityService } from "../src/connections/activity.service";
 import {
@@ -42,11 +42,37 @@ describe("API tools (e2e)", () => {
   const bulkCalls: string[] = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
+  // What the simulated service answers: a todo and a page of one, in one object
+  // (the schemas are open), so it conforms to todos_list and todos_create alike.
+  const todoView = {
+    id: ID,
+    ownerUserId: "sub-alice",
+    title: "Buy milk",
+    description: null,
+    dueDate: null,
+    priority: 2,
+    status: "OPEN",
+    completedAt: null,
+    recurringTodoId: null,
+    createdAt: "2026-10-04T08:00:00.000Z",
+    updatedAt: "2026-10-04T08:00:00.000Z",
+    labels: [],
+  };
+  const defaultBody: unknown = {
+    ...todoView,
+    items: [todoView],
+    nextCursor: null,
+  };
+  let apiBody: unknown = defaultBody;
+  // When set, the simulated service answers with exactly this text (no JSON).
+  let apiRaw: string | undefined;
 
   beforeAll(async () => {
     process.env["MCP_SPEC_SOURCES"] =
       "todos=http://nexus-todos:3000/openapi.json";
     process.env["MCP_CLIENT_SECRET"] = "mcp-secret";
+    // Every test connects and calls: more than the default 60 a minute.
+    process.env["MCP_RATE_LIMIT_PER_MINUTE"] = "1000";
     realm = await realmKeys();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
@@ -107,9 +133,7 @@ describe("API tools (e2e)", () => {
       apiCalls.push(
         `${init!.method} ${String(url)} ${(init!.headers as Record<string, string>)["authorization"]?.slice(0, 12)}${init!.body ? ` ${String(init!.body)}` : ""}`,
       );
-      return new Response(
-        JSON.stringify([{ id: ID, title: "Buy milk", status: "OPEN" }]),
-      );
+      return new Response(apiRaw ?? JSON.stringify(apiBody));
     };
 
     configureApp(app);
@@ -120,6 +144,7 @@ describe("API tools (e2e)", () => {
   afterAll(async () => {
     delete process.env["MCP_SPEC_SOURCES"];
     delete process.env["MCP_CLIENT_SECRET"];
+    delete process.env["MCP_RATE_LIMIT_PER_MINUTE"];
     await app.close();
   });
 
@@ -132,6 +157,8 @@ describe("API tools (e2e)", () => {
     apiCalls.length = 0;
     exchangedScopes.length = 0;
     responses.length = 0;
+    apiBody = defaultBody;
+    apiRaw = undefined;
   });
 
   async function connect(
@@ -194,6 +221,23 @@ describe("API tools (e2e)", () => {
         type: "object",
         additionalProperties: false,
       });
+      // The result shape is told up front, for the routes that declare one.
+      expect(list.outputSchema).toMatchObject({
+        type: "object",
+        required: ["items", "nextCursor"],
+        properties: {
+          items: { type: "array", items: { type: "object" } },
+          nextCursor: { type: ["string", "null"] },
+        },
+      });
+      expect(
+        tools.find((t) => t.name === "todos_get")!.outputSchema,
+      ).toBeDefined();
+      for (const name of ["todos_delete", "todos_labels", "nexus_whoami"]) {
+        expect(
+          tools.find((t) => t.name === name)!.outputSchema,
+        ).toBeUndefined();
+      }
     } finally {
       await client.close();
     }
@@ -223,6 +267,103 @@ describe("API tools (e2e)", () => {
       }
     },
   );
+
+  describe("structured results", () => {
+    const page = {
+      items: [
+        {
+          id: ID,
+          title: "Buy <b>milk</b> & eggs",
+          description: null,
+          dueDate: "2026-10-04T00:00:00.000Z",
+          priority: 2,
+          status: "OPEN",
+          labels: [{ id: ID, name: "Home", color: null }],
+        },
+      ],
+      nextCursor: null,
+    };
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "returns the page as structuredContent next to the framed text over %s",
+      async (_label, mode) => {
+        apiBody = page;
+        const client = await connect(mode);
+        try {
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBeFalsy();
+          // The data as the service sent it (unescaped), marked as untrusted.
+          expect(result.structuredContent).toEqual(page);
+          expect(result._meta).toMatchObject({ "nexus/trust": "data" });
+          const text = (result.content as Array<{ text: string }>)[0]!.text;
+          expect(text).toMatch(/^<nexus-data-[0-9a-f]{8} tool="todos_list">/);
+          expect(text).toContain("\\u003cb\\u003e");
+        } finally {
+          await client.close();
+        }
+      },
+    );
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "answers a mismatching result with isError and a note, not a protocol error, over %s",
+      async (_label, mode) => {
+        apiBody = { items: [{ id: ID, title: 7 }], nextCursor: null };
+        const client = await connect(mode);
+        try {
+          // The SDK client throws "has an output schema but did not return
+          // structured content" for a non-error result without it; an isError
+          // result is exempt, so this must resolve.
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBe(true);
+          expect(result.structuredContent).toBeUndefined();
+          expect(result._meta?.["nexus/trust"]).toBeUndefined();
+          const blocks = result.content as Array<{ text: string }>;
+          expect(blocks[0]!.text).toBe(MISMATCH_NOTE);
+          expect(blocks[1]!.text).toMatch(/^<nexus-data-[0-9a-f]{8} tool="/);
+          expect(blocks[1]!.text).toContain('"title": 7');
+        } finally {
+          await client.close();
+        }
+      },
+    );
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "answers an empty 2xx of a tool with an output schema the same way over %s",
+      async (_label, mode) => {
+        apiRaw = "";
+        const client = await connect(mode);
+        try {
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBe(true);
+          expect((result.content as Array<{ text: string }>)[0]!.text).toBe(
+            MISMATCH_NOTE,
+          );
+          // Recorded as what the service did (200), not as a failure.
+          expect(activity.at(-1)).toMatchObject({ outcome: "OK" });
+        } finally {
+          await client.close();
+        }
+      },
+    );
+  });
 
   it.each([
     ["an extra property", "todos_list", { day: "2026-10-04", admin: true }],
