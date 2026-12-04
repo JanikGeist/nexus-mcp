@@ -21,9 +21,11 @@ export interface ToolRun {
   status?: number;
 }
 
-/** Longest single string returned to the model; longer free text is cut. */
-export const MAX_STRING_CHARS = 2_000;
-/** Longest serialized result; arrays are shortened until it fits. */
+/**
+ * Longest serialized result. Text is never cut inside a field (the model may
+ * write it back); a list loses whole items instead, a single item over the
+ * budget is refused.
+ */
 export const MAX_RESULT_CHARS = 40_000;
 
 /**
@@ -244,13 +246,23 @@ export function buildBody(
  * `structuredContent` until the tools have output schemas (TKT-180).
  */
 function success(toolName: string, data: unknown): CallToolResult {
-  const { value, truncated, paged } = fit(data);
+  const fitted = fit(data);
+  if (fitted.tooLarge) {
+    return failure(
+      `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
+        `so nothing is shown: a shortened text could be written back by mistake. ` +
+        `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.`,
+    );
+  }
+  const { value, shown, total } = fitted;
   const json = render(value);
   const tag = `nexus-data-${randomBytes(4).toString("hex")}`;
-  const note = paged
-    ? "\nThe page was shortened to fit; pass nextCursor as cursor for the rest."
-    : truncated
-      ? "\nThe result was shortened; narrow the filters to see the rest."
+  const note =
+    shown !== undefined
+      ? `\n${shown} of ${total} items shown, the rest did not fit; ` +
+        (fitted.paged
+          ? "pass nextCursor as cursor for the rest, or ask for fewer (page size, filters)."
+          : "ask for fewer (filters, page size).")
       : "";
   return {
     content: [
@@ -329,50 +341,77 @@ function describeError(text: string): string {
 }
 
 /**
- * Caps long strings, then shortens arrays until the serialized result fits.
- * A `{ items, nextCursor }` page (TKT-128) is shortened by its items, and its
- * nextCursor moved to the last item kept: the services' cursor is that item's
- * id, so the next call continues exactly where this result ends.
+ * Fits a result into the budget without changing any text in it. A list
+ * (a top-level array, or the `items` of a `{ items, nextCursor }` page,
+ * TKT-128) loses whole items from the end, as few as possible, so it stays
+ * valid JSON; `shown` and `total` give the real counts. A page's nextCursor
+ * moves to the last item kept: the services' cursor is that item's id, so the
+ * next call continues exactly where this result ends. Anything else over the
+ * budget (a single item, or a list whose first item alone is too big) is
+ * reported in `tooLarge` and not returned at all.
+ * The budget is measured as sent: pretty-printed and escaped, which can be
+ * several times the compact JSON (every <, > and & becomes six characters).
  */
 export function fit(data: unknown): {
   value: unknown;
   truncated: boolean;
   paged: boolean;
+  shown?: number;
+  total?: number;
+  tooLarge?: { size: number; fields: string };
 } {
-  let truncated = false;
-  let paged = false;
-  const cap = (v: unknown): unknown => {
-    if (typeof v === "string" && v.length > MAX_STRING_CHARS) {
-      truncated = true;
-      return `${v.slice(0, MAX_STRING_CHARS)}…`;
+  const fits = (v: unknown) => render(v).length <= MAX_RESULT_CHARS;
+  if (fits(data)) return { value: data, truncated: false, paged: false };
+
+  const list = Array.isArray(data) ? data : isPage(data) ? data.items : null;
+  const keep = (n: number): unknown =>
+    Array.isArray(data)
+      ? data.slice(0, n)
+      : isPage(data)
+        ? {
+            ...data,
+            items: data.items.slice(0, n),
+            nextCursor: data.items[n - 1]!.id,
+          }
+        : data;
+  if (list && list.length > 1 && fits(keep(1))) {
+    // Largest n that fits (the size grows with n).
+    let lo = 1;
+    let hi = list.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(keep(mid))) lo = mid;
+      else hi = mid - 1;
     }
-    if (Array.isArray(v)) return v.map(cap);
-    if (v && typeof v === "object") {
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cap(x)]));
-    }
-    return v;
-  };
-  // Measured as sent: pretty-printed and escaped, which can be several times
-  // the compact JSON (every <, > and & becomes six characters).
-  let value = cap(data);
-  while (render(value).length > MAX_RESULT_CHARS) {
-    truncated = true;
-    if (Array.isArray(value) && value.length > 1) {
-      value = value.slice(0, Math.floor(value.length / 2));
-    } else if (isPage(value)) {
-      const items = value.items.slice(0, Math.floor(value.items.length / 2));
-      value = { ...value, items, nextCursor: items[items.length - 1]!.id };
-      paged = true;
-    } else {
-      let text = typeof value === "string" ? value : JSON.stringify(value);
-      while (render(text).length > MAX_RESULT_CHARS) {
-        text = text.slice(0, Math.floor(text.length * 0.8));
-      }
-      value = text;
-      break;
-    }
+    return {
+      value: keep(lo),
+      truncated: true,
+      paged: isPage(data),
+      shown: lo,
+      total: list.length,
+    };
   }
-  return { value, truncated, paged };
+
+  const item = list && list.length > 0 ? list[0] : data;
+  return {
+    value: undefined,
+    truncated: true,
+    paged: false,
+    tooLarge: { size: render(item).length, fields: largestFields(item) },
+  };
+}
+
+/** The biggest top-level fields of a value, for the error that names them. */
+function largestFields(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return "(the value itself)";
+  }
+  return Object.entries(value)
+    .map(([k, v]) => [k, render(v).length] as const)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k, n]) => `${k} (${n} characters)`)
+    .join(", ");
 }
 
 /** A page whose items carry the ids its cursor is made of, with more than one item. */

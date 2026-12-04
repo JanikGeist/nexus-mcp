@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Tool results no longer cut long texts: a recipe step or todo description comes back whole, so an AI can't write a shortened copy back by mistake. A list that is too long loses whole items and says how many of how many are shown; a single item too large for one result is refused with the names of its largest fields
+
 ## [1.5.0] - 2026-12-04
 
 ### Changed

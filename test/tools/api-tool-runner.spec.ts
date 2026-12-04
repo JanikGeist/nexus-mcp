@@ -154,7 +154,28 @@ describe("ApiToolRunner", () => {
       nextCursor: string;
     };
     expect(page.nextCursor).toBe(page.items.at(-1)!.id);
-    expect(text).toMatch(/pass nextCursor as cursor for the rest\.$/);
+    expect(text).toMatch(
+      /\d+ of 200 items shown.*pass nextCursor as cursor for the rest/s,
+    );
+  });
+
+  it("returns a long text whole and refuses a single item that cannot fit", async () => {
+    const run = async (body: unknown) => {
+      fetchFn.mockResolvedValue(
+        new Response(JSON.stringify(body), { status: 200 }),
+      );
+      return (await runner.run(list!, {}, auth)).result;
+    };
+    const whole = await run({ steps: "s".repeat(3000) });
+    expect(whole.isError).toBeUndefined();
+    expect((whole.content[0] as { text: string }).text).toContain(
+      "s".repeat(3000),
+    );
+    const refused = await run({ title: "Soup", steps: "s".repeat(50_000) });
+    expect(refused.isError).toBe(true);
+    const text = (refused.content[0] as { text: string }).text;
+    expect(text).toMatch(/steps \(\d+ characters\)/);
+    expect(text).not.toContain("sssssssss");
   });
 
   it("uses a new tag name for every response", async () => {
@@ -356,20 +377,30 @@ describe("ApiToolRunner", () => {
 });
 
 describe("fit", () => {
-  it("caps long strings and shortens long arrays, marking the result as truncated", () => {
-    expect(fit({ a: "x".repeat(5000) })).toEqual({
-      value: { a: `${"x".repeat(2000)}…` },
-      truncated: true,
-      paged: false,
-    });
-    const big = Array.from({ length: 1000 }, (_, i) => ({
+  it("never cuts a string: a 5,000-character text comes back whole", () => {
+    const data = { description: "x".repeat(5000), steps: "y".repeat(3000) };
+    expect(fit(data)).toEqual({ value: data, truncated: false, paged: false });
+  });
+
+  it("drops whole items from a long list, which stays valid JSON with the real counts", () => {
+    const big = Array.from({ length: 100 }, (_, i) => ({
       i,
-      text: "y".repeat(100),
+      text: "y".repeat(1000),
     }));
-    const { value, truncated } = fit(big);
+    const { value, truncated, shown, total } = fit(big);
+    const kept = value as { i: number }[];
     expect(truncated).toBe(true);
-    expect(JSON.stringify(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
-    expect((value as unknown[]).length).toBeGreaterThan(100);
+    expect(total).toBe(100);
+    expect(shown).toBe(kept.length);
+    expect(kept.length).toBeGreaterThan(10);
+    expect(kept.length).toBeLessThan(100);
+    expect(kept.map((x) => x.i)).toEqual(kept.map((_, i) => i));
+    expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    // As many as fit: one more would not.
+    expect(render(big.slice(0, kept.length + 1)).length).toBeGreaterThan(
+      MAX_RESULT_CHARS,
+    );
+    expect(() => JSON.parse(render(value))).not.toThrow();
     expect(fit([1, 2])).toEqual({
       value: [1, 2],
       truncated: false,
@@ -399,10 +430,12 @@ describe("fit", () => {
       items: Array.from({ length: 200 }, (_, i) => todo(i)),
       nextCursor: "todo-199",
     };
-    const { value, truncated, paged } = fit(page);
+    const { value, truncated, paged, shown, total } = fit(page);
     const fitted = value as { items: { id: string }[]; nextCursor: string };
     expect(truncated).toBe(true);
     expect(paged).toBe(true);
+    expect(total).toBe(200);
+    expect(shown).toBe(fitted.items.length);
     expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
     expect(fitted.items.length).toBeGreaterThan(10);
     // The next call starts right after the last item shown.
@@ -417,16 +450,18 @@ describe("fit", () => {
     expect(fit(page)).toEqual({ value: page, truncated: false, paged: false });
   });
 
-  it("cuts a single huge value until it fits as sent", () => {
-    const { value, truncated } = fit({
-      a: "<".repeat(1999),
-      b: "&".repeat(1999),
-      c: ">".repeat(1999),
-      d: "<".repeat(1999),
-      e: "<".repeat(1999),
-      f: "<".repeat(1999),
+  it("refuses a single item over the budget and names its largest fields", () => {
+    const { value, tooLarge } = fit({
+      title: "Soup",
+      steps: "s".repeat(30_000),
+      description: "d".repeat(20_000),
     });
-    expect(truncated).toBe(true);
-    expect(render(value).length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    expect(value).toBeUndefined();
+    expect(tooLarge!.size).toBeGreaterThan(MAX_RESULT_CHARS);
+    expect(tooLarge!.fields).toMatch(/^steps \(\d+ characters\), description/);
+    // A list whose first item alone is too big is refused the same way.
+    expect(
+      fit([{ steps: "s".repeat(50_000) }, { steps: "t" }]).tooLarge?.fields,
+    ).toMatch(/^steps /);
   });
 });
