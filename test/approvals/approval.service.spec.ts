@@ -11,6 +11,9 @@ import type { RealtimePublisher } from "../../src/approvals/realtime.publisher";
 import {
   APPROVAL_RETENTION_MS,
   APPROVAL_TTL_MS,
+  BULK_WRITE_LIMIT,
+  BULK_WRITE_TOOL,
+  BULK_WRITE_WINDOW_MS,
   ApprovalService,
   MAX_PENDING,
   TooManyPendingError,
@@ -117,6 +120,99 @@ describe("ApprovalService", () => {
         "approval.created",
         { approvalId: APPROVAL, status: "PENDING" },
       );
+    });
+
+    it("stores a bulk-write approval with the recent tools, a fixed hash and its own text", async () => {
+      prisma.approval.count.mockResolvedValue(0);
+      prisma.approval.create.mockResolvedValue(
+        row({ tool: BULK_WRITE_TOOL }) as never,
+      );
+      const recent = [
+        ...Array.from({ length: 8 }, () => "todos.complete"),
+        "todos.update",
+        "todos.update",
+      ];
+
+      await service.createBulk("sub-1", CLAUDE, recent);
+
+      expect(prisma.approval.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tool: BULK_WRITE_TOOL,
+          // The same for every bulk approval, so a retry finds the waiting one.
+          argsHash: argsHash({}),
+          args: {
+            recentTools: recent,
+            limit: BULK_WRITE_LIMIT,
+            windowSeconds: 120,
+          },
+          previewPath: "",
+        }),
+      });
+      const [, data] = outbox.enqueueCommand.mock.calls[0]!;
+      expect(data).toMatchObject({
+        message: {
+          body: `claude.ai has changed 10 items within 2 minutes and asks to keep going (todos.complete x8, todos.update x2). Approve or deny it within 5 minutes at https://nexus.test/ai/approvals/${APPROVAL}`,
+        },
+      });
+    });
+
+    it("shows a bulk-write approval on the page without an item to read", async () => {
+      prisma.approval.findFirst.mockResolvedValue(
+        row({
+          tool: BULK_WRITE_TOOL,
+          args: { recentTools: ["todos.complete"] },
+          previewPath: "",
+        }) as never,
+      );
+      const view = await service.get("sub-1", APPROVAL);
+      expect(view).toMatchObject({
+        tool: BULK_WRITE_TOOL,
+        args: { recentTools: ["todos.complete"] },
+        preview: { url: "", urls: [""], details: [] },
+      });
+    });
+
+    it("finds the last bulk-write approval the user let through, within the window only", async () => {
+      prisma.approval.findFirst.mockResolvedValue({ usedAt: NOW } as never);
+      expect(await service.lastBulkUnlock("sub-1", CLAUDE)).toEqual(NOW);
+      expect(prisma.approval.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: "sub-1",
+            clientId: CLAUDE,
+            tool: BULK_WRITE_TOOL,
+            status: "USED",
+            usedAt: { gt: new Date(NOW.getTime() - BULK_WRITE_WINDOW_MS) },
+          },
+        }),
+      );
+      prisma.approval.findFirst.mockResolvedValue(null);
+      expect(await service.lastBulkUnlock("sub-1", CLAUDE)).toBeNull();
+    });
+
+    it("looks for a waiting or usable bulk-write approval of this client only, and for the latest of any state", async () => {
+      prisma.approval.findFirst.mockResolvedValue(null);
+      await service.findLiveBulk("sub-1", CLAUDE);
+      expect(prisma.approval.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          userId: "sub-1",
+          clientId: CLAUDE,
+          tool: BULK_WRITE_TOOL,
+          status: { in: ["PENDING", "APPROVED"] },
+          expiresAt: { gt: NOW },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      await service.findLatestBulk("sub-1", CLAUDE);
+      expect(prisma.approval.findFirst).toHaveBeenLastCalledWith({
+        where: {
+          userId: "sub-1",
+          clientId: CLAUDE,
+          tool: BULK_WRITE_TOOL,
+          createdAt: { gt: new Date(NOW.getTime() - 2 * APPROVAL_TTL_MS) },
+        },
+        orderBy: { createdAt: "desc" },
+      });
     });
 
     it(`refuses a ${MAX_PENDING + 1}th waiting approval`, async () => {

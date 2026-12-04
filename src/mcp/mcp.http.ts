@@ -16,6 +16,7 @@ import { ToolRegistry } from "../tools/tool-registry";
 import { ApiToolRunner } from "../tools/api-tool-runner";
 import { AccessService } from "../connections/access.service";
 import { ActivityService } from "../connections/activity.service";
+import { BulkWriteGuard } from "../approvals/bulk-write-guard";
 import { ApprovalFlow } from "../approvals/approval-flow";
 
 /** The MCP endpoint's path: the canonical URI is `https://mcp.<domain>/mcp`. */
@@ -41,6 +42,7 @@ export function mountMcp(app: INestApplication): void {
   const access = app.get(AccessService);
   const activity = app.get(ActivityService);
   const approvals = app.get(ApprovalFlow);
+  const bulkWrites = app.get(BulkWriteGuard);
   // The Connected AI page's decisions, bound to this request's verified caller.
   const hooksFor = (auth: AuthInfo | undefined): ToolHooks => {
     if (!auth) {
@@ -78,6 +80,8 @@ export function mountMcp(app: INestApplication): void {
         }),
       approve: (tool, args, options) =>
         approvals.gate(userId, auth, tool, args, options),
+      bulkGuard: (tool, options) =>
+        bulkWrites.gate(userId, auth, tool, options),
     };
   };
   const handler = createMcpHandler(

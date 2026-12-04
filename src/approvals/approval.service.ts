@@ -41,6 +41,15 @@ export const MAX_PENDING = 5;
  */
 export const DECISION_POLL_MS = 5_000;
 
+/**
+ * The bulk-write guard's approvals are rows of this pseudo tool: the user is
+ * asked once to let an AI client carry on changing things after it made
+ * BULK_WRITE_LIMIT writes within BULK_WRITE_WINDOW_MS.
+ */
+export const BULK_WRITE_TOOL = "_bulk_write";
+export const BULK_WRITE_LIMIT = 10;
+export const BULK_WRITE_WINDOW_MS = 2 * 60 * 1000;
+
 export class TooManyPendingError extends Error {
   constructor() {
     super(
@@ -187,13 +196,120 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
     consequence?: string,
   ): Promise<Approval> {
     if (!tool.preview) throw new Error(`${tool.name} has no preview`);
+    const paths = previewPaths(tool.preview, args);
+    return this.insert(
+      userId,
+      clientId,
+      {
+        tool: tool.name,
+        argsHash: argsHash(args),
+        args,
+        previewPath: paths[0] ?? "",
+        ...(paths.length > 1 || tool.preview?.list
+          ? { previewPaths: paths }
+          : {}),
+      },
+      `wants to run ${tool.name}${describeItems(itemTitles, paths.length)}${consequence ? ` (${consequence})` : ""}`,
+    );
+  }
+
+  /** The bulk-write guard's approval: no item to show, the page lists the recent tools. */
+  async createBulk(
+    userId: string,
+    clientId: string,
+    recentTools: string[],
+  ): Promise<Approval> {
+    return this.insert(
+      userId,
+      clientId,
+      {
+        tool: BULK_WRITE_TOOL,
+        argsHash: argsHash({}),
+        args: {
+          recentTools,
+          limit: BULK_WRITE_LIMIT,
+          windowSeconds: BULK_WRITE_WINDOW_MS / 1000,
+        },
+        previewPath: "",
+      },
+      `has changed ${recentTools.length} items within ${BULK_WRITE_WINDOW_MS / 60_000} minutes and asks to keep going (${summarize(recentTools)})`,
+    );
+  }
+
+  /** The newest bulk-write approval of this user and client that is still waiting or usable. */
+  async findLiveBulk(
+    userId: string,
+    clientId: string,
+  ): Promise<Approval | null> {
+    return this.prisma.approval.findFirst({
+      where: {
+        userId,
+        clientId,
+        tool: BULK_WRITE_TOOL,
+        status: { in: LIVE },
+        expiresAt: { gt: this.now() },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /** The newest bulk-write approval whatever its state, if recent (a retry after the page). */
+  async findLatestBulk(
+    userId: string,
+    clientId: string,
+  ): Promise<Approval | null> {
+    return this.prisma.approval.findFirst({
+      where: {
+        userId,
+        clientId,
+        tool: BULK_WRITE_TOOL,
+        createdAt: { gt: new Date(this.now().getTime() - 2 * APPROVAL_TTL_MS) },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /** When the user last let this client carry on (its newest used bulk-write approval), if within the window. */
+  async lastBulkUnlock(userId: string, clientId: string): Promise<Date | null> {
+    const row = await this.prisma.approval.findFirst({
+      where: {
+        userId,
+        clientId,
+        tool: BULK_WRITE_TOOL,
+        status: "USED",
+        usedAt: {
+          gt: new Date(this.now().getTime() - BULK_WRITE_WINDOW_MS),
+        },
+      },
+      orderBy: { usedAt: "desc" },
+      select: { usedAt: true },
+    });
+    return row?.usedAt ?? null;
+  }
+
+  /**
+   * Creates a PENDING approval, tells the user (notification in the same
+   * transaction, server-written text only: client host, tool name and the
+   * items' real titles) and their open web app tabs.
+   */
+  private async insert(
+    userId: string,
+    clientId: string,
+    row: {
+      tool: string;
+      argsHash: string;
+      args: Record<string, unknown>;
+      previewPath: string;
+      previewPaths?: string[];
+    },
+    what: string,
+  ): Promise<Approval> {
     const now = this.now();
     const waiting = await this.prisma.approval.count({
       where: { userId, status: "PENDING", expiresAt: { gt: now } },
     });
     if (waiting >= MAX_PENDING) throw new TooManyPendingError();
 
-    const paths = previewPaths(tool.preview, args);
     // Only the hashes are stored; the tokens go out once, in the ntfy push.
     const approve = newActionToken();
     const deny = newActionToken();
@@ -202,13 +318,11 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         data: {
           userId,
           clientId,
-          tool: tool.name,
-          argsHash: argsHash(args),
-          args: args as Prisma.InputJsonValue,
-          previewPath: paths[0] ?? "",
-          ...(paths.length > 1 || tool.preview?.list
-            ? { previewPaths: paths }
-            : {}),
+          tool: row.tool,
+          argsHash: row.argsHash,
+          args: row.args as Prisma.InputJsonValue,
+          previewPath: row.previewPath,
+          ...(row.previewPaths ? { previewPaths: row.previewPaths } : {}),
           status: "PENDING",
           createdAt: now,
           expiresAt: new Date(now.getTime() + APPROVAL_TTL_MS),
@@ -218,7 +332,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
       });
       await this.notify(
         created,
-        { titles: itemTitles, count: paths.length, consequence },
+        what,
         { approve: approve.token, deny: deny.token },
         tx,
       );
@@ -454,14 +568,11 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
 
   private async notify(
     approval: Approval,
-    items: { titles: string[]; count: number; consequence?: string },
+    what: string,
     tokens: { approve: string; deny: string },
     tx: Prisma.TransactionClient,
   ): Promise<void> {
     const url = this.pageUrl(approval.id);
-    const what =
-      describeItems(items.titles, items.count) +
-      (items.consequence ? ` (${items.consequence})` : "");
     await this.outbox.enqueueCommand(
       SEND_NOTIFICATION_COMMAND,
       {
@@ -470,7 +581,7 @@ export class ApprovalService implements OnModuleInit, OnModuleDestroy {
         channels: ["browser", "ntfy", "email", "discord"],
         message: {
           title: "An AI agent asks for your OK",
-          body: `${hostOf(approval.clientId)} wants to run ${approval.tool}${what}. Approve or deny it within 5 minutes at ${url}`,
+          body: `${hostOf(approval.clientId)} ${what}. Approve or deny it within 5 minutes at ${url}`,
         },
         contextKey: "mcp-approval",
         data: { approvalId: approval.id, url },
@@ -610,6 +721,13 @@ export function previewPaths(
   return ids.map((id: unknown) =>
     fillPreview(preview.path, { ...args, [preview.list as string]: id }),
   );
+}
+
+/** The distinct tool names with counts, e.g. `todos.complete x8, todos.update x2`. */
+export function summarize(tools: string[]): string {
+  const counts = new Map<string, number>();
+  for (const name of tools) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].map(([name, n]) => `${name} x${n}`).join(", ");
 }
 
 /** ` on "A"`, or ` on 5 items: "A", "B", "C" and 2 more` (titles shortened). */

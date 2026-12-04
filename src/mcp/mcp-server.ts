@@ -35,6 +35,14 @@ export interface ToolHooks {
     args: Record<string, unknown>,
     options: GateOptions,
   ): Promise<ApprovalGate>;
+  /**
+   * Other write tools: `undefined` unless the client made too many changes in
+   * a row and the user has to OK more (bulk-write guard).
+   */
+  bulkGuard?(
+    tool: ApiTool,
+    options: GateOptions,
+  ): Promise<ApprovalGate | undefined>;
 }
 
 /**
@@ -117,32 +125,25 @@ export function buildMcpServer(
           const refused = await refusal(tool.name, tool.scope);
           if (refused) return refused;
           let callArgs = args;
-          if (tool.sensitive) {
-            if (!hooks) {
-              return {
-                isError: true,
-                content: [
-                  { type: "text", text: "Approvals are not available." },
-                ],
-              };
-            }
-            // 2026-07-28 clients declare capabilities per request; 2025-era
-            // (stateless) requests carry none, so they get the text fallback.
-            const envelope = ctx.mcpReq.envelope as
-              | Record<string, { elicitation?: { url?: unknown } } | undefined>
-              | undefined;
-            const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY];
-            const gate = await hooks.approve(tool, args, {
-              urlElicitation: capabilities?.elicitation?.url !== undefined,
-              retried: ctx.mcpReq.inputResponses?.["approval"] !== undefined,
-              signal: ctx.mcpReq.signal,
-            });
+          // 2026-07-28 clients declare capabilities per request; 2025-era
+          // (stateless) requests carry none, so they get the text fallback.
+          const envelope = ctx.mcpReq.envelope as
+            | Record<string, { elicitation?: { url?: unknown } } | undefined>
+            | undefined;
+          const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY];
+          const gateOptions: GateOptions = {
+            urlElicitation: capabilities?.elicitation?.url !== undefined,
+            retried: ctx.mcpReq.inputResponses?.["approval"] !== undefined,
+            signal: ctx.mcpReq.signal,
+          };
+          // The answer to give instead of running, if the gate says so.
+          const stop = (gate: ApprovalGate) => {
             if (gate.kind === "result") {
-              hooks.record(tool.name, gate.outcome);
+              hooks?.record(tool.name, gate.outcome);
               return gate.result;
             }
             if (gate.kind === "elicit") {
-              hooks.record(tool.name, "APPROVAL_NEEDED");
+              hooks?.record(tool.name, "APPROVAL_NEEDED");
               return inputRequired({
                 inputRequests: {
                   approval: inputRequired.elicitUrl({
@@ -152,10 +153,32 @@ export function buildMcpServer(
                 },
               });
             }
+            return undefined;
+          };
+          if (tool.sensitive) {
+            if (!hooks) {
+              return {
+                isError: true,
+                content: [
+                  { type: "text", text: "Approvals are not available." },
+                ],
+              };
+            }
+            const gate = await hooks.approve(tool, args, gateOptions);
+            const answer = stop(gate);
+            if (answer) return answer;
             // The decision may have taken a while: check the page again.
             const refusedNow = await refusal(tool.name, tool.scope);
             if (refusedNow) return refusedNow;
-            callArgs = gate.args;
+            if (gate.kind === "run") callArgs = gate.args;
+          } else if (tool.method !== "GET" && hooks?.bulkGuard) {
+            const gate = await hooks.bulkGuard(tool, gateOptions);
+            if (gate) {
+              const answer = stop(gate);
+              if (answer) return answer;
+              const refusedNow = await refusal(tool.name, tool.scope);
+              if (refusedNow) return refusedNow;
+            }
           }
           const run = await runner.run(tool, callArgs, ctx.http?.authInfo);
           hooks?.record(tool.name, run.outcome, run.status);
