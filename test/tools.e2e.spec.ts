@@ -20,6 +20,7 @@ import {
   type ApprovalGate,
   type GateOptions,
 } from "../src/approvals/approval-flow";
+import { BulkWriteGuard } from "../src/approvals/bulk-write-guard";
 import { realmKeys } from "./support/tokens";
 import { todosSpec } from "./fixtures/todos-openapi";
 
@@ -36,6 +37,9 @@ describe("API tools (e2e)", () => {
   // What the approval step answers next, and what it was asked.
   let nextGate: ApprovalGate = { kind: "run", args: {} };
   const approvalCalls: Array<{ args: unknown; options: GateOptions }> = [];
+  // What the bulk-write guard answers next (undefined: the call may run).
+  let nextBulk: ApprovalGate | undefined;
+  const bulkCalls: string[] = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
 
@@ -68,6 +72,13 @@ describe("API tools (e2e)", () => {
         ) => {
           approvalCalls.push({ args, options });
           return nextGate;
+        },
+      })
+      .overrideProvider(BulkWriteGuard)
+      .useValue({
+        gate: async (_u: string, _a: unknown, tool: { name: string }) => {
+          bulkCalls.push(tool.name);
+          return nextBulk;
         },
       })
       .overrideProvider(ActivityService)
@@ -115,6 +126,8 @@ describe("API tools (e2e)", () => {
   beforeEach(() => {
     access.denied.clear();
     approvalCalls.length = 0;
+    bulkCalls.length = 0;
+    nextBulk = undefined;
     activity.length = 0;
     apiCalls.length = 0;
     exchangedScopes.length = 0;
@@ -283,6 +296,45 @@ describe("API tools (e2e)", () => {
         });
         expect(read.isError).toBeFalsy();
         expect(exchangedScopes.slice(1)).not.toContain("todos:write");
+      } finally {
+        await client.close();
+      }
+    });
+
+    it("asks the bulk-write guard before a write, and answers its refusal without calling the API", async () => {
+      const client = await connect(
+        { pin: "2026-07-28" },
+        "openid nexus:read todos:write",
+      );
+      try {
+        nextBulk = {
+          kind: "result",
+          outcome: "APPROVAL_NEEDED",
+          result: {
+            isError: true,
+            content: [{ type: "text", text: "Approval needed: too many" }],
+          },
+        };
+        const refused = await client.callTool(create);
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain("too many");
+        expect(apiCalls).toEqual([]);
+        expect(activity).toContainEqual(
+          expect.objectContaining({
+            tool: "todos.create",
+            outcome: "APPROVAL_NEEDED",
+          }),
+        );
+
+        // Approved: the call runs as the client sent it.
+        nextBulk = { kind: "proceed" };
+        const run = await client.callTool(create);
+        expect(run.isError).toBeFalsy();
+        expect(apiCalls).toHaveLength(1);
+        // Reads never go through the guard.
+        bulkCalls.length = 0;
+        await client.callTool({ name: "todos.list", arguments: {} });
+        expect(bulkCalls).toEqual([]);
       } finally {
         await client.close();
       }

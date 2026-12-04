@@ -19,6 +19,8 @@ export const RETRY_WAIT_MS = 5_000;
 export type ApprovalGate =
   /** Approved and claimed: run with these (stored) arguments. */
   | { kind: "run"; args: Record<string, unknown> }
+  /** The bulk-write guard let the call through (approved): run it as the client sent it. */
+  | { kind: "proceed" }
   /** Not (yet) allowed: answer the model with this. */
   | { kind: "result"; result: CallToolResult; outcome: ActivityOutcome }
   /** The client can open the approval page itself (URL-mode elicitation). */
@@ -241,7 +243,7 @@ function goneItems(
 }
 
 /** The answer for a DENIED, EXPIRED or CANCELLED approval. */
-function refusal(status: string): ApprovalGate {
+export function refusal(status: string): ApprovalGate {
   return status === "DENIED"
     ? refuse(
         "The user denied this action, so nothing was done. Don't try it again unless they ask you to.",
@@ -253,7 +255,10 @@ function refusal(status: string): ApprovalGate {
       );
 }
 
-function refuse(message: string, outcome: ActivityOutcome): ApprovalGate {
+export function refuse(
+  message: string,
+  outcome: ActivityOutcome,
+): ApprovalGate {
   return {
     kind: "result",
     outcome,

@@ -9,6 +9,7 @@ import { AuthzModule } from "@janikgeist/nexus-authz";
 import { ConfigModule, MCP_CONFIG } from "./config/config.module";
 import { ApprovalService } from "./approvals/approval.service";
 import { ApprovalFlow } from "./approvals/approval-flow";
+import { BulkWriteGuard } from "./approvals/bulk-write-guard";
 import { RealtimePublisher } from "./approvals/realtime.publisher";
 import type { McpConfig } from "./config/mcp-config";
 import { PrismaModule } from "./prisma/prisma.module";
@@ -69,6 +70,7 @@ import { UserCleanupConsumer } from "./users/user-cleanup.consumer";
     ActivityService,
     ApprovalService,
     ApprovalFlow,
+    BulkWriteGuard,
     RealtimePublisher,
     PageRequestGuard,
     UserCleanupConsumer,

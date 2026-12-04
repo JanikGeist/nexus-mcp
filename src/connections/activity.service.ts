@@ -87,6 +87,31 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * The tools of this client's successful calls since `since`, oldest first,
+   * limited to `tools` (the bulk-write guard counts the writes among them).
+   */
+  async recentTools(
+    userId: string,
+    clientId: string,
+    since: Date,
+    tools: string[],
+  ): Promise<string[]> {
+    if (tools.length === 0) return [];
+    const rows = await this.prisma.activityLog.findMany({
+      where: {
+        userId,
+        clientId,
+        outcome: "OK",
+        tool: { in: tools },
+        createdAt: { gte: since },
+      },
+      orderBy: { createdAt: "asc" },
+      select: { tool: true },
+    });
+    return rows.map((row) => row.tool);
+  }
+
   /** Newest first, cursor-paged (`{ items, nextCursor }`). */
   async list(
     userId: string,

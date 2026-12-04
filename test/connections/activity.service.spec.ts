@@ -96,6 +96,34 @@ describe("ActivityService", () => {
     });
   });
 
+  it("lists the tools of a client's successful calls since a time, only among the given ones", async () => {
+    prisma.activityLog.findMany.mockResolvedValue([
+      { tool: "todos.complete" },
+      { tool: "todos.update" },
+    ] as never);
+    const since = new Date("2026-10-05T10:00:00.000Z");
+    expect(
+      await service.recentTools("sub-1", CLAUDE, since, [
+        "todos.complete",
+        "todos.update",
+      ]),
+    ).toEqual(["todos.complete", "todos.update"]);
+    expect(prisma.activityLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: "sub-1",
+          clientId: CLAUDE,
+          outcome: "OK",
+          tool: { in: ["todos.complete", "todos.update"] },
+          createdAt: { gte: since },
+        },
+      }),
+    );
+    prisma.activityLog.findMany.mockClear();
+    expect(await service.recentTools("sub-1", CLAUDE, since, [])).toEqual([]);
+    expect(prisma.activityLog.findMany).not.toHaveBeenCalled();
+  });
+
   it("rejects a cursor it didn't issue", async () => {
     await expect(
       service.list("sub-1", { cursor: "bm9wZQ" }),
