@@ -12,7 +12,7 @@ import { PrismaService } from "../src/prisma/prisma.service";
 import { SIGNING_KEYS } from "../src/auth/token-verifier";
 import { TokenExchanger } from "../src/auth/token-exchange";
 import { ToolRegistry } from "../src/tools/tool-registry";
-import { ApiToolRunner } from "../src/tools/api-tool-runner";
+import { ApiToolRunner, MISMATCH_NOTE } from "../src/tools/api-tool-runner";
 import { AccessService, type Denial } from "../src/connections/access.service";
 import { ActivityService } from "../src/connections/activity.service";
 import {
@@ -42,9 +42,30 @@ describe("API tools (e2e)", () => {
   const bulkCalls: string[] = [];
   const exchangedScopes: string[] = [];
   const responses: Response[] = [];
-  // What the simulated service answers (a bare array does not match the todos_list schema).
-  const defaultBody: unknown = [{ id: ID, title: "Buy milk", status: "OPEN" }];
+  // What the simulated service answers: a todo and a page of one, in one object
+  // (the schemas are open), so it conforms to todos_list and todos_create alike.
+  const todoView = {
+    id: ID,
+    ownerUserId: "sub-alice",
+    title: "Buy milk",
+    description: null,
+    dueDate: null,
+    priority: 2,
+    status: "OPEN",
+    completedAt: null,
+    recurringTodoId: null,
+    createdAt: "2026-10-04T08:00:00.000Z",
+    updatedAt: "2026-10-04T08:00:00.000Z",
+    labels: [],
+  };
+  const defaultBody: unknown = {
+    ...todoView,
+    items: [todoView],
+    nextCursor: null,
+  };
   let apiBody: unknown = defaultBody;
+  // When set, the simulated service answers with exactly this text (no JSON).
+  let apiRaw: string | undefined;
 
   beforeAll(async () => {
     process.env["MCP_SPEC_SOURCES"] =
@@ -112,7 +133,7 @@ describe("API tools (e2e)", () => {
       apiCalls.push(
         `${init!.method} ${String(url)} ${(init!.headers as Record<string, string>)["authorization"]?.slice(0, 12)}${init!.body ? ` ${String(init!.body)}` : ""}`,
       );
-      return new Response(JSON.stringify(apiBody));
+      return new Response(apiRaw ?? JSON.stringify(apiBody));
     };
 
     configureApp(app);
@@ -137,6 +158,7 @@ describe("API tools (e2e)", () => {
     exchangedScopes.length = 0;
     responses.length = 0;
     apiBody = defaultBody;
+    apiRaw = undefined;
   });
 
   async function connect(
@@ -292,21 +314,50 @@ describe("API tools (e2e)", () => {
       ["2026-07-28", { pin: "2026-07-28" }],
       ["2025-11-25", "legacy" as const],
     ])(
-      "answers text only, not a protocol error, when the result does not match the schema over %s",
+      "answers a mismatching result with isError and a note, not a protocol error, over %s",
       async (_label, mode) => {
         apiBody = { items: [{ id: ID, title: 7 }], nextCursor: null };
+        const client = await connect(mode);
+        try {
+          // The SDK client throws "has an output schema but did not return
+          // structured content" for a non-error result without it; an isError
+          // result is exempt, so this must resolve.
+          const result = await client.callTool({
+            name: "todos_list",
+            arguments: {},
+          });
+          expect(result.isError).toBe(true);
+          expect(result.structuredContent).toBeUndefined();
+          expect(result._meta?.["nexus/trust"]).toBeUndefined();
+          const blocks = result.content as Array<{ text: string }>;
+          expect(blocks[0]!.text).toBe(MISMATCH_NOTE);
+          expect(blocks[1]!.text).toMatch(/^<nexus-data-[0-9a-f]{8} tool="/);
+          expect(blocks[1]!.text).toContain('"title": 7');
+        } finally {
+          await client.close();
+        }
+      },
+    );
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["2025-11-25", "legacy" as const],
+    ])(
+      "answers an empty 2xx of a tool with an output schema the same way over %s",
+      async (_label, mode) => {
+        apiRaw = "";
         const client = await connect(mode);
         try {
           const result = await client.callTool({
             name: "todos_list",
             arguments: {},
           });
-          expect(result.isError).toBeFalsy();
-          expect(result.structuredContent).toBeUndefined();
-          expect(result._meta?.["nexus/trust"]).toBeUndefined();
-          expect(
-            (result.content as Array<{ text: string }>)[0]!.text,
-          ).toContain('"title": 7');
+          expect(result.isError).toBe(true);
+          expect((result.content as Array<{ text: string }>)[0]!.text).toBe(
+            MISMATCH_NOTE,
+          );
+          // Recorded as what the service did (200), not as a failure.
+          expect(activity.at(-1)).toMatchObject({ outcome: "OK" });
         } finally {
           await client.close();
         }

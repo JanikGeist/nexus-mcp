@@ -26,6 +26,10 @@ export const WRITE_TIMEOUT_MS = 30_000;
 const WRITE_TIMEOUT_TEXT =
   "The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.";
 
+/** Before the data of a 2xx answer that does not have the documented shape. */
+export const MISMATCH_NOTE =
+  "The Nexus service answered, but the data did not match its documented shape; the request itself may have succeeded. Check with the matching read tool before repeating a write.";
+
 /** fetch's own abort: AbortSignal.timeout rejects with TimeoutError. */
 function isTimeout(err: unknown): boolean {
   const name = (err as { name?: string } | null)?.name;
@@ -167,9 +171,12 @@ export class ApiToolRunner {
       );
     }
     const shown = success(tool.name, data, tool.method !== "GET");
-    const result = await this.structured(tool, shown.result, shown.value);
+    const refused = shown.result.isError === true;
+    const { result } = await this.structured(tool, shown.result, shown.value);
     // A refused (oversized) result is an error for the model, and in the log.
-    return result.isError
+    // A result that only does not match the schema stays OK there: the
+    // service answered 2xx, so a write counts as done (bulk-write guard).
+    return refused
       ? { result, outcome: "API_ERROR", status }
       : { result, outcome: "OK", status };
   }
@@ -178,28 +185,42 @@ export class ApiToolRunner {
    * Adds `structuredContent` (the very data the text block shows, shortened
    * the same way) to a result, only for a tool with an output schema and only
    * when the data conforms to it. A result that doesn't conform (the service
-   * changed without nexus-mcp reloading its spec, or the schema is wrong) is
-   * returned as text only and logged: never a structured result that breaks
-   * the schema the client was promised. `_meta` marks it as untrusted data.
+   * changed without nexus-mcp reloading its spec, or the schema is wrong, or a
+   * 2xx came with no body) is never sent as `structuredContent` (it would
+   * break the schema the client was promised): the framed text goes out with
+   * `isError: true` and a server-written note in a block of its own before
+   * the frame, and it is logged. The note stays outside the untrusted-data
+   * frame so it is not mistaken for service data, and the frame is untouched.
+   * `_meta` marks conforming data as untrusted.
    */
   private async structured(
     tool: ApiTool,
     result: CallToolResult,
     value: unknown,
-  ): Promise<CallToolResult> {
+  ): Promise<{ result: CallToolResult; mismatch: boolean }> {
     if (!tool.outputSchema || result.isError || value === undefined)
-      return result;
+      return { result, mismatch: false };
     const problem = await outputProblem(tool, value);
     if (problem !== undefined) {
       this.logger.warn(
-        `${tool.name}: the result does not match the output schema, sent as text only: ${problem}`,
+        `${tool.name}: the result does not match the output schema, sent as text with isError: ${problem}`,
       );
-      return result;
+      return {
+        result: {
+          ...result,
+          isError: true,
+          content: [{ type: "text", text: MISMATCH_NOTE }, ...result.content],
+        },
+        mismatch: true,
+      };
     }
     return {
-      ...result,
-      structuredContent: value as Record<string, unknown>,
-      _meta: { ...TRUST_META },
+      result: {
+        ...result,
+        structuredContent: value as Record<string, unknown>,
+        _meta: { ...TRUST_META },
+      },
+      mismatch: false,
     };
   }
 
