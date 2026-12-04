@@ -12,7 +12,8 @@ import { READ_SCOPE } from "../config/mcp-config";
 import type { Denial } from "../connections/access.service";
 import type { ApprovalGate, GateOptions } from "../approvals/approval-flow";
 import type { ActivityOutcome } from "../connections/activity.service";
-import type { ApiToolRunner } from "../tools/api-tool-runner";
+import { framed, type ApiToolRunner } from "../tools/api-tool-runner";
+import { SERVER_INSTRUCTIONS, dateContext, writePermissions } from "./whoami";
 import type { ApiTool } from "../tools/openapi-tools";
 
 export const SERVER_INFO = { name: "nexus-of-constructs", version: "1.0.0" };
@@ -69,15 +70,15 @@ export function buildMcpServer(
   };
 
   const server = new McpServer(SERVER_INFO, {
-    instructions:
-      "Tools for the signed-in user's own data on Nexus of Constructs. Every tool acts as that user only.",
+    instructions: SERVER_INSTRUCTIONS,
   });
 
   server.registerTool(
     "nexus.whoami",
     {
       title: "Who am I",
-      description: "Shows which Nexus account this connection acts for.",
+      description:
+        "Shows which Nexus account this connection acts for, today's date, weekday and ISO week in Europe/Berlin, and the write permissions this connection has switched on. Call it before resolving relative dates.",
       annotations: {
         readOnlyHint: true,
         idempotentHint: true,
@@ -89,11 +90,17 @@ export function buildMcpServer(
       if (refused) return refused;
       hooks?.record("nexus.whoami", "OK");
       const { userId, username } = identityOf(ctx.http?.authInfo);
-      return {
-        content: [
-          { type: "text", text: `You are connected as ${username ?? userId}.` },
-        ],
-      };
+      // What the AI can actually do: the token's write scopes minus the ones
+      // the user switched off on the Connected AI page.
+      const granted = writePermissions(ctx.http?.authInfo?.scopes ?? []);
+      const switchedOff = await Promise.all(
+        granted.map((scope) => hooks?.switchedOff(scope) ?? false),
+      );
+      return framed("nexus.whoami", {
+        username: username ?? userId,
+        ...dateContext(new Date()),
+        writePermissions: granted.filter((_scope, i) => !switchedOff[i]),
+      });
     },
   );
 
