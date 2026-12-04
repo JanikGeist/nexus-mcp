@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- Tools with a date path parameter (`meals_plan_day`, `meals_plan_clear` and its preview) were refused by the mcp-gate as "not an opted-in operation": it only knew uuid parameters. It now also accepts a `format: date` parameter, strictly `YYYY-MM-DD` and a real calendar day, and the tool runner rejects an invalid date before calling the API; every other format is still refused
+
 ### Added
 
 - Bulk-write guard: after an AI client made 10 successful changes within 2 minutes, the next change needs the user's approval, shown on the Connected AI page and sent as a notification with the tools used; once approved, the client can carry on for the next 2 minutes
