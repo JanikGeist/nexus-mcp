@@ -247,9 +247,23 @@ describe("nexus-mcp HTTP (e2e)", () => {
           name: "nexus.whoami",
           arguments: {},
         });
-        expect(result.content).toEqual([
-          { type: "text", text: "You are connected as alice." },
-        ]);
+        const [block] = result.content as Array<{ type: string; text: string }>;
+        expect(block!.text).toMatch(
+          /^<(nexus-data-[0-9a-f]{8}) tool="nexus.whoami">\n[\s\S]*\n<\/\1>\n/,
+        );
+        const body = JSON.parse(
+          block!.text.slice(
+            block!.text.indexOf("{"),
+            block!.text.lastIndexOf("}") + 1,
+          ),
+        );
+        expect(body).toMatchObject({
+          username: "alice",
+          timeZone: "Europe/Berlin",
+          today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          isoWeekLabel: expect.stringMatching(/^\d{4}-W\d{2}$/),
+          writePermissions: [],
+        });
       } finally {
         await client.close();
       }

@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- `nexus.whoami` now also returns today's date, weekday and ISO week in Europe/Berlin and the write permissions the connection has (as untrusted-data-framed JSON), and the server instructions tell the AI that dates are Europe/Berlin and to call it before resolving "today", "Friday" or "next week"
 - Approval notifications: a batch approval (several items, or the bulk-write guard's) can no longer be approved or denied from the phone notification, which only offers "Review" and opens the page where every item is shown; e-mail and Discord get a generic "An AI action is waiting for your approval" text with the link, without item titles or tool names; every approval text says to approve only on the Nexus site; the notification list shows the generic e-mail text as a second entry next to the full one
 
 ### Fixed

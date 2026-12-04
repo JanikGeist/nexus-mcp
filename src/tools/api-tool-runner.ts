@@ -266,12 +266,23 @@ function success(
     );
   }
   const { value, shown, total } = fitted;
+  return framed(toolName, value, shown, total, fitted.paged);
+}
+
+/** The data inside its untrusted-data frame (markup escaped, random tag). */
+export function framed(
+  toolName: string,
+  value: unknown,
+  shown?: number,
+  total?: number,
+  paged?: boolean,
+): CallToolResult {
   const json = render(value);
   const tag = `nexus-data-${randomBytes(4).toString("hex")}`;
   const note =
     shown !== undefined
       ? `\n${shown} of ${total} items shown, the rest did not fit; ` +
-        (fitted.paged
+        (paged
           ? "pass nextCursor as cursor for the rest, or ask for fewer (page size, filters)."
           : "ask for fewer (filters, page size).")
       : "";
