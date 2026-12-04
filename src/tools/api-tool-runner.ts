@@ -21,6 +21,15 @@ export const READ_TIMEOUT_MS = 15_000;
  */
 export const WRITE_TIMEOUT_MS = 30_000;
 
+const WRITE_TIMEOUT_TEXT =
+  "The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.";
+
+/** fetch's own abort: AbortSignal.timeout rejects with TimeoutError. */
+function isTimeout(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
 /** A tool's result plus what the activity log records about it. */
 export interface ToolRun {
   result: CallToolResult;
@@ -103,16 +112,32 @@ export class ApiToolRunner {
       });
     } catch (err) {
       this.logger.warn(`${tool.name}: ${(err as Error).message}`);
+      // Only a timeout leaves it open whether the write happened; a refused
+      // connection or DNS failure means nothing reached the service.
       return failed(
         "ERROR",
-        tool.method === "GET"
-          ? "the Nexus service did not answer"
-          : "The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.",
+        tool.method !== "GET" && isTimeout(err)
+          ? WRITE_TIMEOUT_TEXT
+          : "the Nexus service did not answer",
       );
     }
 
     const status = response.status;
-    const text = await response.text();
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (err) {
+      // The headers came, so a write was acted on; the 30 s signal also
+      // covers the body.
+      this.logger.warn(`${tool.name}: ${(err as Error).message}`);
+      return failed(
+        "ERROR",
+        tool.method !== "GET"
+          ? WRITE_TIMEOUT_TEXT
+          : "the Nexus service did not answer",
+        status,
+      );
+    }
     if (status === 403 && tool.sensitive) {
       // mcp-gate refused the approved request (e.g. the approval ran out on
       // the way): nothing was done, and this approval can't be used again.
