@@ -12,6 +12,7 @@ import type { ApiTool } from "./openapi-tools";
 import { READ_SCOPE } from "../config/mcp-config";
 import type { ActivityOutcome } from "../connections/activity.service";
 import { requestFingerprint } from "../approvals/request-fingerprint";
+import { isCalendarDate } from "./path-formats";
 
 /** How long a read may wait for the Nexus service. */
 export const READ_TIMEOUT_MS = 15_000;
@@ -250,7 +251,14 @@ export function buildUrl(
 ): URL {
   let path = tool.pathTemplate;
   for (const name of tool.pathParams) {
-    path = path.replace(`{${name}}`, assertSafeSegment(name, args[name]));
+    const segment = assertSafeSegment(name, args[name]);
+    if (
+      tool.inputSchema.properties[name]?.["format"] === "date" &&
+      !isCalendarDate(String(args[name]))
+    ) {
+      throw new Error(`${name} must be a date as YYYY-MM-DD`);
+    }
+    path = path.replace(`{${name}}`, segment);
   }
   if (/[{}]/.test(path)) throw new Error("a path parameter is missing");
 
