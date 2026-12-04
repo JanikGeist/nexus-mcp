@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-04
+
 ### Fixed
 
 - Tools with a date path parameter (`meals_plan_day`, `meals_plan_clear` and its preview) were refused by the mcp-gate as "not an opted-in operation": it only knew uuid parameters. It now also accepts a `format: date` parameter, strictly `YYYY-MM-DD` and a real calendar day, and the tool runner rejects an invalid date before calling the API; every other format is still refused
@@ -117,7 +119,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.0...v1.3.1
