@@ -17,16 +17,16 @@ const auth = { token: "t", clientId: CLAUDE, scopes: [] } as AuthInfo;
 const NOW = new Date("2026-12-04T10:00:00Z");
 const tool = (name: string, method = "POST", sensitive = false) =>
   ({ name, method, sensitive }) as unknown as ApiTool;
-const complete = tool("todos.complete");
+const complete = tool("todos_complete");
 const tools = [
   complete,
-  tool("todos.update", "PATCH"),
-  tool("todos.list", "GET"),
-  tool("todos.delete", "DELETE", true),
+  tool("todos_update", "PATCH"),
+  tool("todos_list", "GET"),
+  tool("todos_delete", "DELETE", true),
 ];
 const plain = { urlElicitation: false, retried: false };
 const approval = (status: string) => ({ id: "b-1", status, args: {} }) as never;
-const ten = Array.from({ length: BULK_WRITE_LIMIT }, () => "todos.complete");
+const ten = Array.from({ length: BULK_WRITE_LIMIT }, () => "todos_complete");
 const text = (gate: unknown) =>
   (gate as { result: { content: Array<{ text: string }> } }).result.content[0]!
     .text;
@@ -65,7 +65,7 @@ describe("BulkWriteGuard", () => {
       activity.recentTools.mock.calls[0]!;
     expect([userId, clientId]).toEqual(["u", CLAUDE]);
     expect(since).toEqual(new Date(NOW.getTime() - BULK_WRITE_WINDOW_MS));
-    expect(names).toEqual(["todos.complete", "todos.update"]);
+    expect(names).toEqual(["todos_complete", "todos_update"]);
     expect(approvals.createBulk).not.toHaveBeenCalled();
   });
 

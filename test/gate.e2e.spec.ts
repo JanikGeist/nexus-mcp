@@ -235,7 +235,7 @@ describe("mcp-gate (e2e)", () => {
         basePath: "/api/todos",
       };
       const tool = buildApiTools(source, spec, []).find(
-        (t) => t.name === "todos.archive_delete",
+        (t) => t.name === "todos_archive_delete",
       )!;
       const args = { name: "old-stuff", force: true, note: "a b&c" };
       const runner = new ApiToolRunner(

@@ -28,7 +28,7 @@ describe("messaging (real RabbitMQ)", () => {
       data: {
         userId,
         clientId,
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: createHash("sha256").update(randomUUID()).digest("hex"),
         args: {},
         previewPath: "/api/todos/x",
@@ -36,7 +36,7 @@ describe("messaging (real RabbitMQ)", () => {
       },
     });
     await it_.prisma.activityLog.create({
-      data: { userId, clientId, tool: "todos.list", outcome: "ok" },
+      data: { userId, clientId, tool: "todos_list", outcome: "ok" },
     });
     await it_.prisma.riskAcknowledgment.create({
       data: { userId, version: RISK_NOTICE.version },

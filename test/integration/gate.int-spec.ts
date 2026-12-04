@@ -25,7 +25,7 @@ describe("mcp-gate's database user (real MySQL)", () => {
       data: {
         userId,
         clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: sha256(randomUUID()),
         args: {},
         previewPath: "/api/todos/x",

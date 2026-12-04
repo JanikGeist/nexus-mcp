@@ -21,7 +21,7 @@ const auth = {
   scopes: ["nexus:read"],
 } as AuthInfo;
 const tool = {
-  name: "todos.delete",
+  name: "todos_delete",
   sensitive: true,
   preview: { path: "/api/todos/{id}", title: "title", details: [] },
 } as unknown as ApiTool;
@@ -145,7 +145,7 @@ describe("ApprovalFlow", () => {
     expect(gate).toEqual({
       kind: "elicit",
       url: "https://nexus.test/ai/approvals/a-1",
-      message: expect.stringContaining("todos.delete"),
+      message: expect.stringContaining("todos_delete"),
     });
     expect(approvals.waitForDecision).not.toHaveBeenCalled();
   });
@@ -261,7 +261,7 @@ describe("ApprovalFlow", () => {
       text: "{count} meal plan entries become one-off items",
     };
     const recipeDelete = {
-      name: "meals.recipe_delete",
+      name: "meals_recipe_delete",
       sensitive: true,
       preview: {
         path: "/api/meals/recipes/{id}",
@@ -307,7 +307,7 @@ describe("ApprovalFlow", () => {
     const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     const batch = {
-      name: "todos.delete_many",
+      name: "todos_delete_many",
       sensitive: true,
       preview: {
         path: "/api/todos/{ids}",

@@ -217,7 +217,7 @@ describe("Connected AI page API (e2e)", () => {
           id: ID,
           userId: "sub-alice",
           clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
-          tool: "todos.create",
+          tool: "todos_create",
           outcome: "SWITCHED_OFF",
           status: null,
           createdAt: new Date("2026-10-05T10:00:00.000Z"),
@@ -234,7 +234,7 @@ describe("Connected AI page API (e2e)", () => {
       expect(res.body).toEqual({
         items: [
           expect.objectContaining({
-            tool: "todos.create",
+            tool: "todos_create",
             outcome: "SWITCHED_OFF",
             clientHost: "claude.ai",
           }),
@@ -267,7 +267,7 @@ describe("Connected AI page API (e2e)", () => {
       id: APPROVAL,
       userId: "sub-alice",
       clientId: "https://claude.ai/oauth/claude-code-client-metadata",
-      tool: "todos.delete",
+      tool: "todos_delete",
       argsHash: "x".repeat(64),
       args: { id: ID },
       previewPath: `/api/todos/${ID}`,
@@ -290,7 +290,7 @@ describe("Connected AI page API (e2e)", () => {
       expect(res.body.items).toEqual([
         expect.objectContaining({
           id: APPROVAL,
-          tool: "todos.delete",
+          tool: "todos_delete",
           clientHost: "claude.ai",
           args: { id: ID },
           status: "PENDING",

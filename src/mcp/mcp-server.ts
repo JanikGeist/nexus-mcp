@@ -74,7 +74,7 @@ export function buildMcpServer(
   });
 
   server.registerTool(
-    "nexus.whoami",
+    "nexus_whoami",
     {
       title: "Who am I",
       description:
@@ -86,9 +86,9 @@ export function buildMcpServer(
       },
     },
     async (ctx) => {
-      const refused = await refusal("nexus.whoami", READ_SCOPE);
+      const refused = await refusal("nexus_whoami", READ_SCOPE);
       if (refused) return refused;
-      hooks?.record("nexus.whoami", "OK");
+      hooks?.record("nexus_whoami", "OK");
       const { userId, username } = identityOf(ctx.http?.authInfo);
       // What the AI can actually do: the token's write scopes minus the ones
       // the user switched off on the Connected AI page.
@@ -96,7 +96,7 @@ export function buildMcpServer(
       const switchedOff = await Promise.all(
         granted.map((scope) => hooks?.switchedOff(scope) ?? false),
       );
-      return framed("nexus.whoami", {
+      return framed("nexus_whoami", {
         username: username ?? userId,
         ...dateContext(new Date()),
         writePermissions: granted.filter((_scope, i) => !switchedOff[i]),
@@ -243,8 +243,17 @@ export function scopeChallenge(
       return undefined;
     if (hooks && (await hooks.switchedOff(scope))) return undefined;
     if (tool) hooks?.record(tool, "PERMISSION_MISSING");
+    // The request is a new authorization, not an addition: name what the
+    // client already holds (that the user hasn't switched off) as well, or a
+    // client that replaces its scopes drops them.
+    const held: string[] = [];
+    for (const other of authInfo.scopes) {
+      if (!other.endsWith(":write") || other === scope) continue;
+      if (hooks && (await hooks.switchedOff(other))) continue;
+      held.push(other);
+    }
     return {
-      scopes: [scope, READ_SCOPE],
+      scopes: [scope, READ_SCOPE, ...held.sort()],
       errorDescription: `This action needs the permission ${scope}`,
     };
   };

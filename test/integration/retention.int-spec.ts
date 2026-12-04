@@ -16,7 +16,7 @@ describe("approval retention (real MySQL)", () => {
       data: {
         userId: ALICE,
         clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
-        tool: "todos.delete",
+        tool: "todos_delete",
         argsHash: createHash("sha256").update(randomUUID()).digest("hex"),
         args: { id: randomUUID() },
         previewPath: "/api/todos/x",

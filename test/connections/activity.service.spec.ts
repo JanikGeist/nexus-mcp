@@ -12,7 +12,7 @@ const row = (n: number) => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
   userId: "sub-1",
   clientId: CLAUDE,
-  tool: "todos.list",
+  tool: "todos_list",
   outcome: "OK",
   status: 200,
   createdAt: new Date(`2026-10-05T10:0${n}:00.000Z`),
@@ -31,14 +31,14 @@ describe("ActivityService", () => {
     await service.record({
       userId: "sub-1",
       clientId: CLAUDE,
-      tool: "todos.create",
+      tool: "todos_create",
       outcome: "SWITCHED_OFF",
     });
     expect(prisma.activityLog.create).toHaveBeenCalledWith({
       data: {
         userId: "sub-1",
         clientId: CLAUDE,
-        tool: "todos.create",
+        tool: "todos_create",
         outcome: "SWITCHED_OFF",
         status: null,
       },
@@ -67,7 +67,7 @@ describe("ActivityService", () => {
       at: "2026-10-05T10:03:00.000Z",
       clientId: CLAUDE,
       clientHost: "claude.ai",
-      tool: "todos.list",
+      tool: "todos_list",
       outcome: "OK",
       status: 200,
     });
@@ -98,23 +98,23 @@ describe("ActivityService", () => {
 
   it("lists the tools of a client's successful calls since a time, only among the given ones", async () => {
     prisma.activityLog.findMany.mockResolvedValue([
-      { tool: "todos.complete" },
-      { tool: "todos.update" },
+      { tool: "todos_complete" },
+      { tool: "todos_update" },
     ] as never);
     const since = new Date("2026-10-05T10:00:00.000Z");
     expect(
       await service.recentTools("sub-1", CLAUDE, since, [
-        "todos.complete",
-        "todos.update",
+        "todos_complete",
+        "todos_update",
       ]),
-    ).toEqual(["todos.complete", "todos.update"]);
+    ).toEqual(["todos_complete", "todos_update"]);
     expect(prisma.activityLog.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           userId: "sub-1",
           clientId: CLAUDE,
           outcome: "OK",
-          tool: { in: ["todos.complete", "todos.update"] },
+          tool: { in: ["todos_complete", "todos_update"] },
           createdAt: { gte: since },
         },
       }),

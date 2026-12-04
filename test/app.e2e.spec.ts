@@ -229,7 +229,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
     ["2026-07-28 (modern)", { pin: "2026-07-28" }],
     ["2025-11-25 (legacy)", "legacy" as const],
   ])(
-    "lists and calls nexus.whoami over %s and records the connection",
+    "lists and calls nexus_whoami over %s and records the connection",
     async (_label, mode) => {
       // Accepted notice, confirmed connection.
       prisma.riskAcknowledgment.count.mockResolvedValue(1);
@@ -241,15 +241,15 @@ describe("nexus-mcp HTTP (e2e)", () => {
       const client = await connect(await realm.sign(), mode);
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((t) => t.name)).toEqual(["nexus.whoami"]);
+        expect(tools.map((t) => t.name)).toEqual(["nexus_whoami"]);
 
         const result = await client.callTool({
-          name: "nexus.whoami",
+          name: "nexus_whoami",
           arguments: {},
         });
         const [block] = result.content as Array<{ type: string; text: string }>;
         expect(block!.text).toMatch(
-          /^<(nexus-data-[0-9a-f]{8}) tool="nexus.whoami">\n[\s\S]*\n<\/\1>\n/,
+          /^<(nexus-data-[0-9a-f]{8}) tool="nexus_whoami">\n[\s\S]*\n<\/\1>\n/,
         );
         const body = JSON.parse(
           block!.text.slice(
@@ -278,7 +278,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
     },
   );
 
-  describe("nexus.whoami date context and permissions", () => {
+  describe("nexus_whoami date context and permissions", () => {
     const accepted = () => {
       prisma.riskAcknowledgment.count.mockResolvedValue(1);
       prisma.connection.findUnique.mockResolvedValue({
@@ -291,7 +291,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
       const client = await connect(token, mode);
       try {
         const result = await client.callTool({
-          name: "nexus.whoami",
+          name: "nexus_whoami",
           arguments: {},
         });
         const [block] = result.content as Array<{ text: string }>;
@@ -363,7 +363,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
           writePermissions: ["todos:write"],
         });
         expect(instructions).toContain("Dates are Europe/Berlin");
-        expect(instructions).toContain("nexus.whoami");
+        expect(instructions).toContain("nexus_whoami");
       },
     );
   });
@@ -398,7 +398,7 @@ describe("nexus-mcp HTTP (e2e)", () => {
       const client = await connect(await realm.sign(), { pin: "2026-07-28" });
       try {
         const result = await client.callTool({
-          name: "nexus.whoami",
+          name: "nexus_whoami",
           arguments: {},
         });
         expect(result.isError).toBe(true);

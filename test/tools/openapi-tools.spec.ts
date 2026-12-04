@@ -18,13 +18,13 @@ describe("buildApiTools", () => {
     expect(
       tools.map((t) => [t.name, t.method, t.pathTemplate, t.scope]),
     ).toEqual([
-      ["todos.list", "GET", "/api/todos", "nexus:read"],
-      ["todos.create", "POST", "/api/todos", "todos:write"],
-      ["todos.get", "GET", "/api/todos/{id}", "nexus:read"],
-      ["todos.update", "PATCH", "/api/todos/{id}", "todos:write"],
-      ["todos.delete", "DELETE", "/api/todos/{id}", "todos:write"],
-      ["todos.complete", "POST", "/api/todos/{id}/complete", "todos:write"],
-      ["todos.labels", "GET", "/api/todos/labels", "nexus:read"],
+      ["todos_list", "GET", "/api/todos", "nexus:read"],
+      ["todos_create", "POST", "/api/todos", "todos:write"],
+      ["todos_get", "GET", "/api/todos/{id}", "nexus:read"],
+      ["todos_update", "PATCH", "/api/todos/{id}", "todos:write"],
+      ["todos_delete", "DELETE", "/api/todos/{id}", "todos:write"],
+      ["todos_complete", "POST", "/api/todos/{id}/complete", "todos:write"],
+      ["todos_labels", "GET", "/api/todos/labels", "nexus:read"],
     ]);
     expect(problems).toEqual([]);
 
@@ -40,7 +40,7 @@ describe("buildApiTools", () => {
       additionalProperties: false,
     });
     expect(list.queryParams).toEqual(["day", "status", "priority"]);
-    const get = tools.find((t) => t.name === "todos.get")!;
+    const get = tools.find((t) => t.name === "todos_get")!;
     expect(get.inputSchema.properties["id"]).toEqual({
       type: "string",
       format: "uuid",
@@ -118,6 +118,64 @@ describe("buildApiTools", () => {
     },
   );
 
+  describe("defaults and examples", () => {
+    const spec = (schema: Record<string, unknown>) => ({
+      paths: {
+        "/x": {
+          get: {
+            parameters: [{ name: "p", in: "query", schema }],
+            "x-mcp": { name: "x", description: "d" },
+          },
+        },
+      },
+    });
+    const prop = (schema: Record<string, unknown>) =>
+      buildApiTools(source, spec(schema), [])[0]?.inputSchema.properties["p"];
+
+    it("passes a scalar default and examples through", () => {
+      expect(
+        prop({ type: "string", enum: ["OPEN", "DONE"], default: "OPEN" }),
+      ).toEqual({ type: "string", enum: ["OPEN", "DONE"], default: "OPEN" });
+      expect(prop({ type: "integer", default: 50, examples: [1, 2] })).toEqual({
+        type: "integer",
+        default: 50,
+        examples: [1, 2],
+      });
+      // OpenAPI 3.0's single `example` becomes `examples`.
+      expect(prop({ type: "string", example: "2026-12-04" })).toEqual({
+        type: "string",
+        examples: ["2026-12-04"],
+      });
+    });
+
+    it("drops a default or example that doesn't fit the declared type or is long", () => {
+      expect(
+        prop({ type: "integer", default: "50", examples: ["a", 1.5] }),
+      ).toEqual({ type: "integer" });
+      expect(prop({ type: "string", default: "x".repeat(101) })).toEqual({
+        type: "string",
+      });
+      expect(prop({ type: "string", default: { a: 1 } })).toEqual({
+        type: "string",
+      });
+    });
+
+    it("keeps at most five examples", () => {
+      expect(
+        (
+          prop({ type: "integer", examples: [1, 2, 3, 4, 5, 6, 7] }) as {
+            examples: number[];
+          }
+        ).examples,
+      ).toEqual([1, 2, 3, 4, 5]);
+    });
+  });
+
+  it("names tools <source>_<name>, so a client's rewrite changes nothing", () => {
+    const names = buildApiTools(source, todosSpec(), []).map((t) => t.name);
+    expect(names.every((n) => /^todos_[a-z_]+$/.test(n))).toBe(true);
+  });
+
   it("accepts a stricter scope of its own service", () => {
     const doc = {
       paths: {
@@ -133,7 +191,7 @@ describe("buildApiTools", () => {
 
   it("turns a $ref request body into input fields next to the path parameters", () => {
     const tools = buildApiTools(source, todosSpec(), []);
-    const create = tools.find((t) => t.name === "todos.create")!;
+    const create = tools.find((t) => t.name === "todos_create")!;
     expect(create.inputSchema).toEqual({
       type: "object",
       properties: {
@@ -160,7 +218,7 @@ describe("buildApiTools", () => {
       "labelIds",
     ]);
 
-    const update = tools.find((t) => t.name === "todos.update")!;
+    const update = tools.find((t) => t.name === "todos_update")!;
     expect(update.pathParams).toEqual(["id"]);
     expect(update.bodyParams).toEqual(["title", "dueDate"]);
     expect(update.inputSchema.required).toEqual(["id"]);
@@ -173,19 +231,19 @@ describe("buildApiTools", () => {
   it("derives the hints from the method unless x-mcp sets them", () => {
     const tools = buildApiTools(source, todosSpec(), []);
     const hints = Object.fromEntries(tools.map((t) => [t.name, t.hints]));
-    expect(hints["todos.list"]).toEqual({
+    expect(hints["todos_list"]).toEqual({
       destructive: false,
       idempotent: true,
     });
-    expect(hints["todos.create"]).toEqual({
+    expect(hints["todos_create"]).toEqual({
       destructive: false,
       idempotent: false,
     });
-    expect(hints["todos.update"]).toEqual({
+    expect(hints["todos_update"]).toEqual({
       destructive: true,
       idempotent: true,
     });
-    expect(hints["todos.complete"]).toEqual({
+    expect(hints["todos_complete"]).toEqual({
       destructive: false,
       idempotent: true,
     });
@@ -257,7 +315,7 @@ describe("buildApiTools", () => {
       );
       expect(problems).toEqual([]);
       expect(tool).toMatchObject({
-        name: "todos.delete",
+        name: "todos_delete",
         method: "DELETE",
         sensitive: true,
         preview: {
@@ -352,7 +410,7 @@ describe("buildApiTools", () => {
         const [tool] = buildApiTools(source, batch(ids), problems);
         expect(problems).toEqual([]);
         expect(tool).toMatchObject({
-          name: "todos.delete_many",
+          name: "todos_delete_many",
           method: "POST",
           sensitive: true,
           bodyParams: ["ids", "other"],
