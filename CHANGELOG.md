@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- Approval notifications: a batch approval (several items, or the bulk-write guard's) can no longer be approved or denied from the phone notification, which only offers "Review" and opens the page where every item is shown; e-mail and Discord get a generic "An AI action is waiting for your approval" text with the link, without item titles or tool names; every approval text says to approve only on the Nexus site
+- Approval notifications: a batch approval (several items, or the bulk-write guard's) can no longer be approved or denied from the phone notification, which only offers "Review" and opens the page where every item is shown; e-mail and Discord get a generic "An AI action is waiting for your approval" text with the link, without item titles or tool names; every approval text says to approve only on the Nexus site; the notification list shows the generic e-mail text as a second entry next to the full one
 
 ### Fixed
 
