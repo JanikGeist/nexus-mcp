@@ -7,6 +7,8 @@ import {
 import {
   ApiToolRunner,
   MAX_RESULT_CHARS,
+  READ_TIMEOUT_MS,
+  WRITE_TIMEOUT_MS,
   render,
   buildUrl,
   fit,
@@ -14,6 +16,7 @@ import {
 import { buildApiTools } from "../../src/tools/openapi-tools";
 import { todosSpec } from "../fixtures/todos-openapi";
 import { requestFingerprint } from "../../src/approvals/request-fingerprint";
+import { DECISION_WAIT_MS } from "../../src/approvals/approval-flow";
 
 const base = new URL("https://nexus.test");
 const tools = buildApiTools(
@@ -272,6 +275,90 @@ describe("ApiToolRunner", () => {
     exchanger.tokenFor.mockResolvedValue("api-token");
     const run = await runner.run(get!, { id: ID }, auth);
     expect(run.outcome).toBe("API_ERROR");
+  });
+
+  describe("timeouts", () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("gives reads 15 s and writes 30 s, above the approval wait, and hands the signal to fetch", async () => {
+      const timeout = jest.spyOn(AbortSignal, "timeout");
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockImplementation(
+        async () => new Response("{}", { status: 200 }),
+      );
+      await runner.run(get!, { id: ID }, auth);
+      await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([15_000, 30_000]);
+      const signals = fetchFn.mock.calls.map(
+        ([, init]) => (init as { signal?: AbortSignal }).signal,
+      );
+      expect(signals[0]).toBe(timeout.mock.results[0]!.value);
+      expect(signals[1]).toBe(timeout.mock.results[1]!.value);
+      expect(READ_TIMEOUT_MS).toBe(15_000);
+      expect(WRITE_TIMEOUT_MS).toBe(30_000);
+      expect(WRITE_TIMEOUT_MS).toBeGreaterThan(DECISION_WAIT_MS);
+    });
+
+    it("tells the model a write may have been done anyway when nothing answered", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+      const run = await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect(run.outcome).toBe("ERROR");
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: The Nexus service did not answer in time. It may have been done anyway; check with the matching list tool before trying again.",
+      );
+    });
+
+    it("keeps the plain wording for a write that never reached the service", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockRejectedValue(
+        Object.assign(new TypeError("fetch failed"), {
+          cause: { code: "ECONNREFUSED" },
+        }),
+      );
+      const run = await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: the Nexus service did not answer",
+      );
+    });
+
+    it("tells the model a write may have been done when the body stalls after the headers", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      const stalled = new Response("{}", { status: 200 });
+      jest
+        .spyOn(stalled, "text")
+        .mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+      fetchFn.mockResolvedValue(stalled);
+      const run = await runner.run(tool("todos_complete")!, { id: ID }, auth);
+      expect(run.outcome).toBe("ERROR");
+      expect(run.status).toBe(200);
+      expect((run.result.content[0] as { text: string }).text).toContain(
+        "It may have been done anyway",
+      );
+    });
+
+    it("keeps the plain wording when a read's body stalls", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      const stalled = new Response("{}", { status: 200 });
+      jest
+        .spyOn(stalled, "text")
+        .mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+      fetchFn.mockResolvedValue(stalled);
+      const run = await runner.run(get!, { id: ID }, auth);
+      expect(run.outcome).toBe("ERROR");
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: the Nexus service did not answer",
+      );
+    });
+
+    it("keeps the plain wording for a read", async () => {
+      exchanger.tokenFor.mockResolvedValue("api-token");
+      fetchFn.mockRejectedValue(new TypeError("fetch failed"));
+      const run = await runner.run(get!, { id: ID }, auth);
+      expect((run.result.content[0] as { text: string }).text).toBe(
+        "Error: the Nexus service did not answer",
+      );
+    });
   });
 
   it("never calls the API for an unsafe id", async () => {

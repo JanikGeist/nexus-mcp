@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- A write that gets no answer from the Nexus service is waited on for 30 seconds instead of 15 (reads stay at 15), and when it times out (or its answer stalls after the headers) the error tells the AI that it may have been done anyway and to check with the matching list tool before trying again
 - Tools are named `<source>_<name>` (`todos_list`, `meals_recipe_create`, `nexus_whoami`) instead of `todos.list`: AI clients rewrite the dots anyway, so descriptions that named `todos.labels` named a tool the model could not see. The tool names stored in the activity log and in approvals are renamed by a migration (the rollback SQL is in the migration file); users' AI clients show the new names after reconnecting
 - The tool input schemas now carry a parameter's `default` and `examples` (short scalars of the declared type only)
 - When a tool needs a permission the client doesn't have, the step-up request also names the write permissions the client already holds (that the user hasn't switched off), so a client that replaces its permissions doesn't lose them
