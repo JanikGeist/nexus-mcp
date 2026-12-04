@@ -1,0 +1,29 @@
+{
+  "id": "44c30e93-3835-4f14-bc24-23864688abb5",
+  "ingredientId": "ffeb9a67-1d06-4c96-98d7-056616ff84b2",
+  "name": "Sample ingredient",
+  "quantity": "2.25",
+  "unit": "KG",
+  "exactQuantity": "2250",
+  "dimensionKey": "MASS",
+  "ticked": false,
+  "isOwnItem": false,
+  "sources": [
+    {
+      "kind": "PLAN",
+      "recipeTitle": "Sample recipe",
+      "portions": 4,
+      "days": "Tue, Wed",
+      "quantity": "250",
+      "unit": "G"
+    },
+    {
+      "kind": "OWN",
+      "recipeTitle": null,
+      "portions": null,
+      "days": null,
+      "quantity": "2",
+      "unit": "KG"
+    }
+  ]
+}

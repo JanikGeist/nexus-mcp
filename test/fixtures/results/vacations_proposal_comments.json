@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "id": "cafe0003-0000-4000-8000-000000000001",
+      "username": "sample-user",
+      "text": "Sample comment",
+      "createdAt": "2026-12-04T19:03:27.000Z",
+      "photos": 0
+    }
+  ],
+  "nextCursor": null
+}

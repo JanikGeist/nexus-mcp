@@ -1,0 +1,233 @@
+{
+  "materialized": true,
+  "isoYear": 2030,
+  "isoWeek": 10,
+  "weekStart": "2030-03-04",
+  "from": "2030-03-04",
+  "to": "2030-03-10",
+  "days": [
+    "2030-03-04",
+    "2030-03-05",
+    "2030-03-06",
+    "2030-03-07",
+    "2030-03-08",
+    "2030-03-09",
+    "2030-03-10"
+  ],
+  "slots": [
+    {
+      "id": "20ea77b1-e626-411b-bf74-dd381162c19b",
+      "name": "Breakfast",
+      "kcalTarget": 600,
+      "position": 0
+    },
+    {
+      "id": "7b1a6f5a-96f7-4b14-9e6f-36fb473472b2",
+      "name": "Dinner",
+      "kcalTarget": 700,
+      "position": 1
+    },
+    {
+      "id": "c7d4c38d-d772-4556-b93a-8cdca95b4d34",
+      "name": "Lunch",
+      "kcalTarget": 800,
+      "position": 2
+    }
+  ],
+  "entries": [
+    {
+      "id": "0db7b299-d7b1-4b74-94c9-da91884f17ec",
+      "weekSlotId": "7b1a6f5a-96f7-4b14-9e6f-36fb473472b2",
+      "day": 2,
+      "position": 0,
+      "kind": "RECIPE",
+      "recipeId": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+      "title": "Sample recipe",
+      "kcalPerPortion": 450,
+      "portions": 2,
+      "kcal": 900
+    },
+    {
+      "id": "12a2a0ae-f83e-4963-bebb-839362b15053",
+      "weekSlotId": "c7d4c38d-d772-4556-b93a-8cdca95b4d34",
+      "day": 2,
+      "position": 0,
+      "kind": "ONE_OFF",
+      "recipeId": null,
+      "title": "Sample snack",
+      "kcalPerPortion": null,
+      "portions": null,
+      "kcal": 200
+    },
+    {
+      "id": "66b43869-8e5b-450e-8468-fe23e5aba32e",
+      "weekSlotId": "c7d4c38d-d772-4556-b93a-8cdca95b4d34",
+      "day": 3,
+      "position": 0,
+      "kind": "RECIPE",
+      "recipeId": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+      "title": "Sample recipe",
+      "kcalPerPortion": 450,
+      "portions": 1,
+      "kcal": 450
+    }
+  ],
+  "totals": {
+    "slots": [
+      [
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 600,
+          "status": "EMPTY"
+        }
+      ],
+      [
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 900,
+          "target": 700,
+          "status": "OVER"
+        },
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 700,
+          "status": "EMPTY"
+        }
+      ],
+      [
+        {
+          "kcal": 0,
+          "target": 800,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 200,
+          "target": 800,
+          "status": "OK"
+        },
+        {
+          "kcal": 450,
+          "target": 800,
+          "status": "OK"
+        },
+        {
+          "kcal": 0,
+          "target": 800,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 800,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 800,
+          "status": "EMPTY"
+        },
+        {
+          "kcal": 0,
+          "target": 800,
+          "status": "EMPTY"
+        }
+      ]
+    ],
+    "days": [
+      {
+        "kcal": 0,
+        "target": 2100,
+        "status": "EMPTY"
+      },
+      {
+        "kcal": 1100,
+        "target": 2100,
+        "status": "OK"
+      },
+      {
+        "kcal": 450,
+        "target": 2100,
+        "status": "OK"
+      },
+      {
+        "kcal": 0,
+        "target": 2100,
+        "status": "EMPTY"
+      },
+      {
+        "kcal": 0,
+        "target": 2100,
+        "status": "EMPTY"
+      },
+      {
+        "kcal": 0,
+        "target": 2100,
+        "status": "EMPTY"
+      },
+      {
+        "kcal": 0,
+        "target": 2100,
+        "status": "EMPTY"
+      }
+    ],
+    "week": {
+      "kcal": 1550,
+      "target": 14700,
+      "status": "OK",
+      "avgPerDay": 221
+    }
+  }
+}

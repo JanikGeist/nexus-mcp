@@ -1,0 +1,21 @@
+{
+  "id": "c28bda91-e357-44eb-988e-70aaa786f04d",
+  "ingredientId": null,
+  "name": "Sample text line",
+  "quantity": null,
+  "unit": null,
+  "exactQuantity": null,
+  "dimensionKey": null,
+  "ticked": true,
+  "isOwnItem": true,
+  "sources": [
+    {
+      "kind": "OWN",
+      "recipeTitle": null,
+      "portions": null,
+      "days": null,
+      "quantity": null,
+      "unit": null
+    }
+  ]
+}

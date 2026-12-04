@@ -1,0 +1,40 @@
+{
+  "date": "2030-03-05",
+  "weekday": "Tuesday",
+  "title": "Tuesday 2030-03-05",
+  "entryCount": 2,
+  "kcal": 1100,
+  "summary": "Dinner: Sample recipe x2 (900 kcal); Lunch: Sample snack (200 kcal)",
+  "entries": [
+    {
+      "id": "0db7b299-d7b1-4b74-94c9-da91884f17ec",
+      "weekSlotId": "7b1a6f5a-96f7-4b14-9e6f-36fb473472b2",
+      "day": 2,
+      "position": 0,
+      "kind": "RECIPE",
+      "recipeId": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+      "title": "Sample recipe",
+      "kcalPerPortion": 450,
+      "portions": 2,
+      "kcal": 900,
+      "slotName": "Dinner",
+      "date": "2030-03-05",
+      "weekday": "Tuesday"
+    },
+    {
+      "id": "12a2a0ae-f83e-4963-bebb-839362b15053",
+      "weekSlotId": "c7d4c38d-d772-4556-b93a-8cdca95b4d34",
+      "day": 2,
+      "position": 0,
+      "kind": "ONE_OFF",
+      "recipeId": null,
+      "title": "Sample snack",
+      "kcalPerPortion": null,
+      "portions": null,
+      "kcal": 200,
+      "slotName": "Lunch",
+      "date": "2030-03-05",
+      "weekday": "Tuesday"
+    }
+  ]
+}

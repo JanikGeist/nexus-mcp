@@ -1,0 +1,25 @@
+{
+  "recipes": [
+    {
+      "recipeId": "26d44654-9a27-466e-a2f7-af74f1364ac4",
+      "title": "Sample recipe",
+      "basePortions": 4,
+      "plannedPortions": 4,
+      "entryIds": [
+        "0db7b299-d7b1-4b74-94c9-da91884f17ec",
+        "66b43869-8e5b-450e-8468-fe23e5aba32e"
+      ],
+      "days": "Tue, Wed"
+    }
+  ],
+  "oneOffs": [
+    {
+      "name": "Sample snack",
+      "count": 1,
+      "entryIds": [
+        "12a2a0ae-f83e-4963-bebb-839362b15053"
+      ],
+      "days": "Tue"
+    }
+  ]
+}

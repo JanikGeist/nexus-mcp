@@ -1,0 +1,10 @@
+{
+  "items": [
+    {
+      "username": "sample-user",
+      "role": "owner",
+      "canEdit": true
+    }
+  ],
+  "nextCursor": null
+}

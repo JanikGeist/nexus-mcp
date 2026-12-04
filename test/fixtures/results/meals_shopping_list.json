@@ -1,0 +1,100 @@
+{
+  "lines": [
+    {
+      "id": "44c30e93-3835-4f14-bc24-23864688abb5",
+      "ingredientId": "ffeb9a67-1d06-4c96-98d7-056616ff84b2",
+      "name": "Sample ingredient",
+      "quantity": "2.25",
+      "unit": "KG",
+      "exactQuantity": "2250",
+      "dimensionKey": "MASS",
+      "ticked": false,
+      "isOwnItem": false,
+      "sources": [
+        {
+          "kind": "PLAN",
+          "recipeTitle": "Sample recipe",
+          "portions": 4,
+          "days": "Tue, Wed",
+          "quantity": "250",
+          "unit": "G"
+        },
+        {
+          "kind": "OWN",
+          "recipeTitle": null,
+          "portions": null,
+          "days": null,
+          "quantity": "2",
+          "unit": "KG"
+        }
+      ]
+    },
+    {
+      "id": "efc55ff1-4522-4a5e-a639-995a7fd20c71",
+      "ingredientId": null,
+      "name": "Sample snack",
+      "quantity": null,
+      "unit": null,
+      "exactQuantity": null,
+      "dimensionKey": null,
+      "ticked": false,
+      "isOwnItem": false,
+      "sources": [
+        {
+          "kind": "PLAN",
+          "recipeTitle": "Sample snack",
+          "portions": null,
+          "days": "Tue",
+          "quantity": null,
+          "unit": null
+        }
+      ]
+    },
+    {
+      "id": "f73ea5d5-0641-4f92-8ac0-2470450c1f8a",
+      "ingredientId": "8ac087b3-dab6-482b-a295-aa22acd930c8",
+      "name": "Sample spice",
+      "quantity": "1",
+      "unit": "TSP",
+      "exactQuantity": "1",
+      "dimensionKey": "TSP",
+      "ticked": false,
+      "isOwnItem": false,
+      "sources": [
+        {
+          "kind": "PLAN",
+          "recipeTitle": "Sample recipe",
+          "portions": 4,
+          "days": "Tue, Wed",
+          "quantity": "1",
+          "unit": "TSP"
+        }
+      ]
+    },
+    {
+      "id": "c28bda91-e357-44eb-988e-70aaa786f04d",
+      "ingredientId": null,
+      "name": "Sample text line",
+      "quantity": null,
+      "unit": null,
+      "exactQuantity": null,
+      "dimensionKey": null,
+      "ticked": true,
+      "isOwnItem": true,
+      "sources": [
+        {
+          "kind": "OWN",
+          "recipeTitle": null,
+          "portions": null,
+          "days": null,
+          "quantity": null,
+          "unit": null
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "total": 4,
+    "ticked": 1
+  }
+}
