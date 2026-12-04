@@ -178,6 +178,42 @@ describe("ApiToolRunner", () => {
     expect(text).not.toContain("sssssssss");
   });
 
+  it("says an oversized write response is not a failed write, and logs it as an error", async () => {
+    fetchFn.mockResolvedValue(
+      new Response(JSON.stringify({ steps: "s".repeat(50_000) }), {
+        status: 201,
+      }),
+    );
+    const run = await runner.run(
+      tool("todos.create")!,
+      { title: "Call the landlord", dueDate: "2026-10-06", priority: 3 },
+      auth,
+    );
+    expect(run.result.isError).toBe(true);
+    expect(run.outcome).toBe("API_ERROR");
+    expect(run.status).toBe(201);
+    expect((run.result.content[0] as { text: string }).text).toContain(
+      "WAS carried out",
+    );
+  });
+
+  it("names a bare array's shortening without a cursor hint", async () => {
+    fetchFn.mockResolvedValue(
+      new Response(
+        JSON.stringify(
+          Array.from({ length: 100 }, (_, i) => ({ i, t: "y".repeat(1000) })),
+        ),
+        { status: 200 },
+      ),
+    );
+    const text = (
+      (await runner.run(list!, {}, auth)).result.content[0] as { text: string }
+    ).text;
+    expect(text).toMatch(/\d+ of 100 items shown/);
+    expect(text).toContain("ask for fewer");
+    expect(text).not.toContain("nextCursor");
+  });
+
   it("uses a new tag name for every response", async () => {
     fetchFn.mockImplementation(async () => new Response("[]", { status: 200 }));
     const tagOf = async () =>
@@ -459,6 +495,15 @@ describe("fit", () => {
     expect(value).toBeUndefined();
     expect(tooLarge!.size).toBeGreaterThan(MAX_RESULT_CHARS);
     expect(tooLarge!.fields).toMatch(/^steps \(\d+ characters\), description/);
+    // A one-item list, and a page whose sibling field leaves no room, too.
+    expect(fit([{ steps: "s".repeat(50_000) }]).tooLarge).toBeDefined();
+    expect(
+      fit({
+        items: [{ id: "a" }, { id: "b" }],
+        nextCursor: "b",
+        note: "n".repeat(50_000),
+      }).tooLarge?.fields,
+    ).toMatch(/^note /);
     // A list whose first item alone is too big is refused the same way.
     expect(
       fit([{ steps: "s".repeat(50_000) }, { steps: "t" }]).tooLarge?.fields,

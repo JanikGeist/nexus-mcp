@@ -124,7 +124,11 @@ export class ApiToolRunner {
         status,
       );
     }
-    return { result: success(tool.name, data), outcome: "OK", status };
+    const result = success(tool.name, data, tool.method !== "GET");
+    // A refused (oversized) result is an error for the model, and in the log.
+    return result.isError
+      ? { result, outcome: "API_ERROR", status }
+      : { result, outcome: "OK", status };
   }
 
   /**
@@ -245,13 +249,20 @@ export function buildBody(
  * the same JSON), so no field can close the block or open a new one. No
  * `structuredContent` until the tools have output schemas (TKT-180).
  */
-function success(toolName: string, data: unknown): CallToolResult {
+function success(
+  toolName: string,
+  data: unknown,
+  wrote = false,
+): CallToolResult {
   const fitted = fit(data);
   if (fitted.tooLarge) {
     return failure(
       `${toolName} returned ${fitted.tooLarge.size} characters, more than the ${MAX_RESULT_CHARS} that fit in one result, ` +
         `so nothing is shown: a shortened text could be written back by mistake. ` +
-        `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.`,
+        `Largest fields: ${fitted.tooLarge.fields}. Do not edit this item through the connector; ask the user to change it in the app.` +
+        (wrote
+          ? " The request itself WAS carried out; only its response is too large. Do not repeat it."
+          : ""),
     );
   }
   const { value, shown, total } = fitted;
@@ -392,7 +403,9 @@ export function fit(data: unknown): {
     };
   }
 
-  const item = list && list.length > 0 ? list[0] : data;
+  // The culprit is the first item when it alone is too big, else the whole value
+  // (a single object, or a page whose sibling fields are the big part).
+  const item = list && list.length > 0 && !fits(list[0]) ? list[0] : data;
   return {
     value: undefined,
     truncated: true,
