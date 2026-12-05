@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createEnvelope, EVENTS_EXCHANGE } from "@janikgeist/nexus-messaging";
+import { createEnvelope, EVENTS_EXCHANGE } from "@nexusofconstructs/messaging";
 import { RISK_NOTICE } from "../../src/connections/risk-notice";
 import { USER_DELETED } from "../../src/users/user-cleanup.consumer";
 import {

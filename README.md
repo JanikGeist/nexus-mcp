@@ -34,17 +34,15 @@ RabbitMQ and Keycloak. Then:
 cp .env.example .env    # passwords from the nexus-infra .env
 make -C ../nexus-infra keycloak-service-secret SERVICE=nexus-mcp   # → OIDC_CLIENT_SECRET in .env
 make -C ../nexus-infra keycloak-mcp   # scope, CIMD policy and nexus-mcp's client; prints MCP_CLIENT_SECRET
-docker compose build    # needs ~/.npm-token, see below
+docker compose build
 docker compose run --rm --no-deps nexus-mcp npx prisma migrate deploy   # the container doesn't migrate on start
 make -C ../nexus-infra mysql-mcp-gate   # mcp-gate's MySQL user, needs the migrated tables
 docker compose up -d
 curl http://mcp.nexus.localhost/health
 ```
 
-The `@janikgeist/*` packages are installed from GitHub Packages, which needs a
-token even for reading: a classic personal access token with only
-`read:packages`, in `~/.npm-token` for the Docker build and in
-`NODE_AUTH_TOKEN` for `npm ci`.
+The `@nexusofconstructs/*` packages come from the public npm registry, so `npm ci`
+and the Docker build need no token.
 
 ## Tests
 
@@ -80,7 +78,7 @@ npm run test:integration
 
 The integration suites in `test/integration` need Docker: they start MySQL and
 RabbitMQ (the production images) with
-[`@janikgeist/nexus-testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
+[`@nexusofconstructs/testing`](https://github.com/JanikGeist/nexus-packages/tree/main/packages/testing)
 and run the real app against them, with the push to nexus-realtime replaced by a
 stand-in. They check every route of the Connected AI page API against another
 user's connection, approvals and activity (404, nothing changed or shown), the

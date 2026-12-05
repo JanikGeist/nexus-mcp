@@ -3,9 +3,9 @@ import {
   MessagingModule,
   prismaIdempotencyStore,
   prismaOutboxStore,
-} from "@janikgeist/nexus-messaging";
+} from "@nexusofconstructs/messaging";
 import type { Prisma } from "@prisma/client";
-import { AuthzModule } from "@janikgeist/nexus-authz";
+import { AuthzModule } from "@nexusofconstructs/authz";
 import { ConfigModule, MCP_CONFIG } from "./config/config.module";
 import { ApprovalService } from "./approvals/approval.service";
 import { ApprovalFlow } from "./approvals/approval-flow";

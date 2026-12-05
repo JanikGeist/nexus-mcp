@@ -12,7 +12,7 @@ import {
   PROBLEM_JSON,
   type ProblemDetails,
   statusTitle,
-} from "@janikgeist/nexus-http";
+} from "@nexusofconstructs/http";
 import type { Request, Response } from "express";
 import { jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { MCP_CONFIG } from "../config/config.module";
