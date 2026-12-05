@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import { applyRuntimeDefaults } from "@janikgeist/nexus-http";
+import { applyRuntimeDefaults } from "@nexusofconstructs/http";
 import { GateModule } from "./gate/gate.module";
 import { configureGate } from "./gate/gate.setup";
 

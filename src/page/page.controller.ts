@@ -23,7 +23,7 @@ import {
   CurrentIdentity,
   ForwardedIdentityGuard,
   type Identity,
-} from "@janikgeist/nexus-authz";
+} from "@nexusofconstructs/authz";
 import { ConnectionsService } from "../connections/connections.service";
 import { AcknowledgmentService } from "../connections/acknowledgment.service";
 import { ActivityService } from "../connections/activity.service";

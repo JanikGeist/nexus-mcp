@@ -1,6 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import { mockDeep, type DeepMockProxy } from "jest-mock-extended";
-import type { OutboxService } from "@janikgeist/nexus-messaging";
+import type { OutboxService } from "@nexusofconstructs/messaging";
 import type { PrismaService } from "../../src/prisma/prisma.service";
 import type { TokenExchanger } from "../../src/auth/token-exchange";
 import type { ToolRegistry } from "../../src/tools/tool-registry";

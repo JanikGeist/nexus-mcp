@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type { Connection, Prisma, ScopeOverride } from "@prisma/client";
-import { OutboxService } from "@janikgeist/nexus-messaging";
+import { OutboxService } from "@nexusofconstructs/messaging";
 import { MCP_CONFIG } from "../config/config.module";
 import type { McpConfig } from "../config/mcp-config";
 import { PrismaService } from "../prisma/prisma.service";

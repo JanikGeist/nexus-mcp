@@ -7,8 +7,11 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { RISK_NOTICE } from "../src/connections/risk-notice";
-import { OIDC_CONFIG } from "@janikgeist/nexus-authz";
-import { createTestOidc, type TestOidc } from "@janikgeist/nexus-authz/testing";
+import { OIDC_CONFIG } from "@nexusofconstructs/authz";
+import {
+  createTestOidc,
+  type TestOidc,
+} from "@nexusofconstructs/authz/testing";
 
 const ID = "3f6c1e2a-8b1d-4c3e-9f00-0a1b2c3d4e5f";
 const ORIGIN = "https://nexus.test";

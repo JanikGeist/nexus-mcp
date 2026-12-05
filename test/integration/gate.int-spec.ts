@@ -42,7 +42,7 @@ describe("mcp-gate's database user (real MySQL)", () => {
   beforeAll(async () => {
     it_ = await startApp();
     // The test database and its server, as root (NEXUS_IT_MYSQL_URL is set by
-    // @janikgeist/nexus-testing's global setup).
+    // @nexusofconstructs/testing's global setup).
     const database = new URL(it_.databaseUrl).pathname.slice(1);
     root = new PrismaClient({
       datasourceUrl: `${process.env["NEXUS_IT_MYSQL_URL"]}/${database}`,

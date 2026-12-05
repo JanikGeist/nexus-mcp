@@ -2,8 +2,6 @@ services:
   nexus-mcp:
     build:
       context: .
-      secrets:
-        - npm_token
     image: ${MCP_IMAGE:-nexus-mcp:latest}
     container_name: nexus-mcp
     restart: unless-stopped
@@ -101,8 +99,3 @@ networks:
     external: true
   nexus-mcp-backend:
     external: true
-
-secrets:
-  # Classic PAT with only read:packages, for installing @janikgeist/* from GitHub Packages.
-  npm_token:
-    file: ${HOME}/.npm-token

@@ -4,7 +4,7 @@ import {
   applyRuntimeDefaults,
   ProblemDetailsFilter,
   problemValidationExceptionFactory,
-} from "@janikgeist/nexus-http";
+} from "@nexusofconstructs/http";
 import { mountMcp } from "./mcp/mcp.http";
 
 /**
