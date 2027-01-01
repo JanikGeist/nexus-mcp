@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- `hono` 4.13.28, which closes an advisory in its AWS Lambda adapters (not used here); patched versions of the development tools behind open advisories
+
 ## [1.6.1] - 2027-01-01
 
 ### Changed
