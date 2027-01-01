@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Updated NestJS to 11.2.16, class-validator to 0.15, the MCP SDK (server and client 2.6), Prettier and the test tools
+
 ## [1.6.2] - 2027-01-01
 
 ### Security
