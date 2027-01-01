@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.6.1] - 2027-01-01
+
 ### Changed
 
 - The shared libraries come from npmjs.com as `@nexusofconstructs/*` 1.0.1 (authz, http, messaging, config, testing) instead of `@janikgeist/nexus-*` on GitHub Packages: `npm ci` and the Docker build need no token, so `.npmrc`, the `npm_token` build secret and the Dependabot registry token are gone (TKT-138)
@@ -124,7 +126,8 @@ All notable changes to this project are documented here. The format is based on
 - Meals as a tool source in the example config
 - Vacations as a tool source in the example config
 
-[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/JanikGeist/nexus-mcp/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/JanikGeist/nexus-mcp/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/JanikGeist/nexus-mcp/compare/v1.3.1...v1.4.0
