@@ -143,7 +143,7 @@ describe("mcp-gate rules", () => {
     [
       "an encoded uuid",
       "GET",
-      `/api/todos/${ID.replace("-", "%2D")}`,
+      `/api/todos/${ID.replaceAll("-", "%2D")}`,
       read,
       /encoded or unusual/,
     ],
